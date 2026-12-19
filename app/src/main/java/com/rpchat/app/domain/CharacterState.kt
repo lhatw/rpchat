@@ -14,7 +14,8 @@ import com.google.gson.JsonParser
 object CharacterState {
     val DEFAULT_FIELDS = listOf("时间", "地点", "好感度", "心情")
     private val gson = Gson()
-    private val blockRegex = Regex("""<state>\s*(\{.*?})\s*</state>""", RegexOption.DOT_MATCHES_ALL)
+    // 注意：Android ICU 正则要求花括号成对转义，未转义的 `}` 会在首次加载时抛 PatternSyntaxException
+    private val blockRegex = Regex("""<state>\s*(\{.*?\})\s*</state>""", RegexOption.DOT_MATCHES_ALL)
 
     data class Item(val text: String, val number: Float? = null)
 
