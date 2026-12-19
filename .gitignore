@@ -1,0 +1,23 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# Kotlin
+.kotlin/
+
+# IDE / Android Studio
+.idea/
+*.iml
+local.properties
+.cxx/
+*.hprof
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 本地密钥 / 崩溃日志（如有）
+*.jks
+*.keystore
+crash.log
