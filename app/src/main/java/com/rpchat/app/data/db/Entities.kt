@@ -16,6 +16,8 @@ data class CharacterEntity(
     @ColumnInfo(name = "example_dialogue") val exampleDialogue: String = "",
     @ColumnInfo(name = "custom_prefix") val customPrefix: String = "",
     @ColumnInfo(name = "custom_suffix") val customSuffix: String = "",
+    @ColumnInfo(name = "background_uri") val backgroundUri: String? = null,
+    @ColumnInfo(name = "background_color") val backgroundColor: String? = null,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
 )

@@ -438,6 +438,35 @@ class ChatViewModel(
         db.messageDao().getById(messageId)?.let { db.messageDao().delete(it) }
     }
 
+    /** 批量删除消息（多选模式） */
+    fun deleteMessages(ids: Set<Long>) = viewModelScope.launch {
+        ids.forEach { id -> db.messageDao().getById(id)?.let { db.messageDao().delete(it) } }
+    }
+
+    /** 续写：删掉该条之后的消息，从该条继续生成新回复 */
+    fun continueFrom(messageId: Long) {
+        if (_generating.value) return
+        viewModelScope.launch {
+            val msgs = db.messageDao().getBySessionOnce(sessionId)
+            val index = msgs.indexOfFirst { it.id == messageId }
+            if (index < 0) return@launch
+            msgs.drop(index + 1).forEach { db.messageDao().delete(it) }
+            generate()
+        }
+    }
+
+    /** 重答：删掉该条 AI 回复及其之后的消息，重新生成 */
+    fun regenerateAt(messageId: Long) {
+        if (_generating.value) return
+        viewModelScope.launch {
+            val msgs = db.messageDao().getBySessionOnce(sessionId)
+            val index = msgs.indexOfFirst { it.id == messageId }
+            if (index < 0) return@launch
+            msgs.drop(index).forEach { db.messageDao().delete(it) }
+            generate()
+        }
+    }
+
     /** 从某条消息建立分支：新会话复制记忆，消息截断到该条 */
     fun createBranch(messageId: Long, onCreated: (Long) -> Unit) = viewModelScope.launch {
         val s = session.value ?: return@launch

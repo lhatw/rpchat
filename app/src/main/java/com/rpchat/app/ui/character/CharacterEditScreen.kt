@@ -3,6 +3,7 @@ package com.rpchat.app.ui.character
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -27,6 +28,8 @@ fun CharacterEditScreen(
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
     var avatarUri by remember { mutableStateOf<String?>(null) }
+    var backgroundUri by remember { mutableStateOf<String?>(null) }
+    var backgroundColor by remember { mutableStateOf<String?>(null) }
     var description by remember { mutableStateOf("") }
     var opening by remember { mutableStateOf("") }
     var memoryDoc by remember { mutableStateOf("") }
@@ -41,6 +44,8 @@ fun CharacterEditScreen(
             container.database.characterDao().getById(characterId)?.let { c ->
                 name = c.name
                 avatarUri = c.avatarUri
+                backgroundUri = c.backgroundUri
+                backgroundColor = c.backgroundColor
                 description = c.description
                 opening = c.opening
                 memoryDoc = c.memoryDoc
@@ -75,6 +80,8 @@ fun CharacterEditScreen(
                                 id = characterId,
                                 name = name.trim(),
                                 avatarUri = avatarUri,
+                                backgroundUri = backgroundUri,
+                                backgroundColor = backgroundColor,
                                 description = description,
                                 opening = opening,
                                 memoryDoc = memoryDoc,
@@ -119,6 +126,45 @@ fun CharacterEditScreen(
                     Text("未上传时用名字末字作头像", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+
+            // 聊天背景配置
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("聊天背景", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AvatarPicker(
+                        currentPath = backgroundUri,
+                        name = "背景",
+                        size = 56.dp,
+                        onPicked = { backgroundUri = it; backgroundColor = null },
+                        onError = { error = it }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text("点击上传背景图", style = MaterialTheme.typography.bodySmall)
+                        Text("上传图片后下方颜色失效", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (backgroundUri != null || backgroundColor != null) {
+                            TextButton(onClick = { backgroundUri = null; backgroundColor = null }) { Text("清除背景") }
+                        }
+                    }
+                }
+                Text("或选择预设颜色：", style = MaterialTheme.typography.labelSmall)
+                val presets = listOf(
+                    "默认" to null,
+                    "暖米色" to "#FAF3E0", "浅蓝" to "#E3F2FD", "浅绿" to "#E8F5E9",
+                    "暗夜" to "#263238", "淡紫" to "#F3E5F5", "樱粉" to "#FCE4EC"
+                )
+                Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    presets.forEach { (label, color) ->
+                        FilterChip(
+                            selected = color == null && backgroundColor == null && backgroundUri == null ||
+                                       color != null && color == backgroundColor,
+                            onClick = { backgroundColor = color; backgroundUri = null },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+            }
+
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = name, onValueChange = { name = it },

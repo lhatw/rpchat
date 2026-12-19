@@ -123,7 +123,21 @@ private fun AppNavigation(
                 )
             }
             composable(Screen.Config.route) {
-                ConfigScreen(container = container)
+                ConfigScreen(
+                    container = container,
+                    onEditProfile = { id -> navController.navigate("config/edit/$id") }
+                )
+            }
+            composable(
+                route = "config/edit/{profileId}",
+                arguments = listOf(navArgument("profileId") { type = NavType.StringType })
+            ) { backStackEntry ->
+                val pid = backStackEntry.arguments?.getString("profileId") ?: "new"
+                com.rpchat.app.ui.config.ConfigEditScreen(
+                    container = container,
+                    profileId = pid,
+                    onBack = { navController.popBackStack() }
+                )
             }
             composable(Screen.Settings.route) {
                 SettingsScreen(

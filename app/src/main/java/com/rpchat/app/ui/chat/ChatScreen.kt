@@ -3,13 +3,18 @@ package com.rpchat.app.ui.chat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.paint
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -21,6 +26,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import android.graphics.BitmapFactory
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
@@ -51,6 +60,7 @@ fun ChatScreen(
     val breakdown by vm.contextBreakdown.collectAsState()
     val retrievalUsed by vm.retrievalUsed.collectAsState()
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
 
     var userName by remember { mutableStateOf("用户") }
     var userAvatar by remember { mutableStateOf<String?>(null) }
@@ -67,6 +77,8 @@ fun ChatScreen(
     var showDebug by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var longPressMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var multiSelectMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var showSummarize by remember { mutableStateOf(false) }
     var summarizeReq by remember { mutableStateOf("总结刚才的对话，提取需要记住的事实") }
     var summarizeAppend by remember { mutableStateOf(false) }
@@ -82,25 +94,42 @@ fun ChatScreen(
             TopAppBar(
                 title = {
                     Column {
-                        Text(character?.name ?: "对话")
-                        if (developerMode) {
+                        Text(if (multiSelectMode) "选择消息（${selectedIds.size}）" else (character?.name ?: "对话"))
+                        if (developerMode && !multiSelectMode) {
                             Text("开发者模式", style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") } },
-                actions = {
-                    if (developerMode) {
-                        IconButton(onClick = { showDebug = true }) { Icon(Icons.Filled.BugReport, "查看 Prompt") }
+                navigationIcon = {
+                    if (multiSelectMode) {
+                        IconButton(onClick = { multiSelectMode = false; selectedIds = emptySet() }) {
+                            Icon(Icons.Filled.Close, "取消多选")
+                        }
+                    } else {
+                        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") }
                     }
-                    IconButton(onClick = onOpenSkills) { Icon(Icons.Filled.AutoAwesome, "技能") }
-                    IconButton(onClick = {
-                        val cid = character?.id ?: 0L
-                        if (cid > 0) onOpenMemory(cid, sessionId, character?.name ?: "角色")
-                    }) { Icon(Icons.Filled.Psychology, "记忆系统") }
-                    IconButton(onClick = { showSessionConfig = true }) { Icon(Icons.Filled.Tune, "本会话设置") }
-                    IconButton(onClick = { vm.regenerate() }, enabled = !generating) {
-                        Icon(Icons.Filled.Refresh, "重新生成")
+                },
+                actions = {
+                    if (multiSelectMode) {
+                        TextButton(onClick = { selectedIds = messages.map { it.id }.toSet() }) { Text("全选") }
+                        IconButton(onClick = {
+                            vm.deleteMessages(selectedIds)
+                            multiSelectMode = false
+                            selectedIds = emptySet()
+                        }, enabled = selectedIds.isNotEmpty()) { Icon(Icons.Filled.Delete, "删除所选") }
+                    } else {
+                        if (developerMode) {
+                            IconButton(onClick = { showDebug = true }) { Icon(Icons.Filled.BugReport, "查看 Prompt") }
+                        }
+                        IconButton(onClick = onOpenSkills) { Icon(Icons.Filled.AutoAwesome, "技能") }
+                        IconButton(onClick = {
+                            val cid = character?.id ?: 0L
+                            if (cid > 0) onOpenMemory(cid, sessionId, character?.name ?: "角色")
+                        }) { Icon(Icons.Filled.Psychology, "记忆系统") }
+                        IconButton(onClick = { showSessionConfig = true }) { Icon(Icons.Filled.Tune, "本会话设置") }
+                        IconButton(onClick = { vm.regenerate() }, enabled = !generating) {
+                            Icon(Icons.Filled.Refresh, "重新生成")
+                        }
                     }
                 }
             )
@@ -119,7 +148,24 @@ fun ChatScreen(
             if (total > 0) listState.animateScrollToItem(total - 1)
         }
 
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        val bgModifier = remember(character?.backgroundUri, character?.backgroundColor) {
+            val uri = character?.backgroundUri
+            val color = character?.backgroundColor
+            when {
+                uri != null && java.io.File(uri).exists() -> {
+                    val bmp = BitmapFactory.decodeFile(uri)?.asImageBitmap()
+                    if (bmp != null) Modifier.paint(
+                        androidx.compose.ui.graphics.painter.BitmapPainter(bmp),
+                        contentScale = ContentScale.Crop
+                    ) else Modifier
+                }
+                color != null -> Modifier.background(
+                    runCatching { Color(android.graphics.Color.parseColor(color)) }.getOrDefault(Color.Transparent)
+                )
+                else -> Modifier
+            }
+        }
+        Column(Modifier.padding(padding).fillMaxSize().then(bgModifier)) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -154,15 +200,40 @@ fun ChatScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->
-                    MessageBubble(
-                        message = msg,
-                        characterName = character?.name ?: "角色",
-                        characterAvatar = character?.avatarUri,
-                        userName = userName,
-                        userAvatar = userAvatar,
-                        onEdit = { editingMessage = msg },
-                        onLongPress = { longPressMessage = msg }
-                    )
+                    if (multiSelectMode) {
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                selectedIds = if (msg.id in selectedIds) selectedIds - msg.id else selectedIds + msg.id
+                            },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = msg.id in selectedIds,
+                                onCheckedChange = {
+                                    selectedIds = if (msg.id in selectedIds) selectedIds - msg.id else selectedIds + msg.id
+                                }
+                            )
+                            MessageBubble(
+                                message = msg,
+                                characterName = character?.name ?: "角色",
+                                characterAvatar = character?.avatarUri,
+                                userName = userName,
+                                userAvatar = userAvatar,
+                                onEdit = {},
+                                onLongPress = {}
+                            )
+                        }
+                    } else {
+                        MessageBubble(
+                            message = msg,
+                            characterName = character?.name ?: "角色",
+                            characterAvatar = character?.avatarUri,
+                            userName = userName,
+                            userAvatar = userAvatar,
+                            onEdit = { editingMessage = msg },
+                            onLongPress = { longPressMessage = msg }
+                        )
+                    }
                 }
                 if (streamingText.isNotEmpty()) {
                     item {
@@ -333,27 +404,38 @@ fun ChatScreen(
     longPressMessage?.let { msg ->
         AlertDialog(
             onDismissRequest = { longPressMessage = null },
-            title = { Text("消息操作") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        msg.content.take(120) + if (msg.content.length > 120) "…" else "",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    TextButton(onClick = {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ActionIcon(Icons.Filled.ContentCopy, "复制") {
+                        clipboard.setText(AnnotatedString(msg.content))
+                        longPressMessage = null
+                    }
+                    ActionIcon(Icons.Filled.PlayArrow, "续写") {
+                        vm.continueFrom(msg.id); longPressMessage = null
+                    }
+                    ActionIcon(Icons.Filled.Refresh, "重答") {
+                        vm.regenerateAt(msg.id); longPressMessage = null
+                    }
+                    ActionIcon(Icons.Filled.Edit, "编辑") {
+                        editingMessage = msg; longPressMessage = null
+                    }
+                    ActionIcon(Icons.Filled.Delete, "撤回") {
+                        // 删除默认进入多选模式，并预选当前消息
+                        selectedIds = setOf(msg.id)
+                        multiSelectMode = true
+                        longPressMessage = null
+                    }
+                    ActionIcon(Icons.Filled.CallSplit, "分支") {
                         vm.createBranch(msg.id) { newId -> onBranchCreated(newId) }
                         longPressMessage = null
-                    }) { Text("从此处建分支（复制记忆，消息截断至此）") }
+                    }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.deleteMessage(msg.id)
-                    longPressMessage = null
-                }) { Text("删除此条", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { longPressMessage = null }) { Text("取消") } }
+            confirmButton = {},
+            dismissButton = {}
         )
     }
 
@@ -448,5 +530,21 @@ private fun MessageBubble(
             Spacer(Modifier.width(8.dp))
             Avatar(imagePath = userAvatar, name = userName, size = 36.dp)
         }
+    }
+}
+
+@Composable
+private fun ActionIcon(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Icon(icon, label, tint = MaterialTheme.colorScheme.primary)
+        Text(label, style = MaterialTheme.typography.labelSmall)
     }
 }

@@ -25,13 +25,11 @@ import java.util.UUID
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ConfigScreen(container: AppContainer) {
+fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
     val vm: ConfigViewModel = viewModel(factory = ConfigViewModel.Factory(container))
     val state by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var editing by remember { mutableStateOf<ApiProfile?>(null) }
-    var showEditor by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<String?>(null) }
 
@@ -45,10 +43,9 @@ fun ConfigScreen(container: AppContainer) {
     Scaffold(
         topBar = { TopAppBar(title = { Text("API 配置") }) },
         floatingActionButton = {
-            FloatingActionButton(onClick = {
-                editing = null
-                showEditor = true
-            }) { Icon(Icons.Filled.Add, "新增配置") }
+            FloatingActionButton(onClick = { onEditProfile("new") }) {
+                Icon(Icons.Filled.Add, "新增配置")
+            }
         }
     ) { padding ->
         Column(modifier = Modifier.padding(padding).fillMaxSize()) {
@@ -87,7 +84,7 @@ fun ConfigScreen(container: AppContainer) {
                                 profile = profile,
                                 isActive = profile.id == state.activeProfileId,
                                 onActivate = { vm.setActive(profile.id) },
-                                onEdit = { editing = profile; showEditor = true },
+                                onEdit = { onEditProfile(profile.id) },
                                 onDuplicate = { vm.duplicateProfile(profile.id) },
                                 onDelete = { vm.deleteProfile(profile.id) },
                                 onTest = {
@@ -113,19 +110,6 @@ fun ConfigScreen(container: AppContainer) {
         }
     }
 
-    if (showEditor) {
-        ConfigEditorDialog(
-            container = container,
-            initial = editing,
-            showKeyPlain = false,
-            onDismiss = { showEditor = false },
-            onSave = { profile ->
-                vm.saveProfile(profile)
-                if (state.activeProfileId == null) vm.setActive(profile.id)
-                showEditor = false
-            }
-        )
-    }
 }
 
 @Composable
