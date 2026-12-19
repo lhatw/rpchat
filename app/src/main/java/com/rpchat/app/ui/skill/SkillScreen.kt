@@ -26,6 +26,7 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var message by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<SkillEntity?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -76,7 +77,7 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
                         SkillCard(
                             skill = skill,
                             onToggle = { scope.launch { vm.setEnabled(skill, !skill.enabled) } },
-                            onDelete = { scope.launch { vm.delete(skill) } }
+                            onDelete = { deleteTarget = skill }
                         )
                     }
                 }
@@ -85,6 +86,21 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
                 Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { message = null }) { Text("知道了") } }) { Text(msg) }
             }
         }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除技能") },
+            text = { Text("确定删除技能「${target.name}」吗？删除后不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { vm.delete(target) }
+                    deleteTarget = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
+        )
     }
 }
 

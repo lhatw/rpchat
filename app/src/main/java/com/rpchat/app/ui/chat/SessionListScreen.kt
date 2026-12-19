@@ -34,6 +34,7 @@ fun SessionListScreen(
     val scope = rememberCoroutineScope()
     var newSessionTitle by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
+    var deleteTarget by remember { mutableStateOf<SessionEntity?>(null) }
 
     Scaffold(
         topBar = {
@@ -71,7 +72,7 @@ fun SessionListScreen(
                             session = session,
                             onClick = { onOpenSession(session.id) },
                             onTogglePin = { scope.launch { vm.togglePin(session) } },
-                            onDelete = { scope.launch { vm.delete(session) } }
+                            onDelete = { deleteTarget = session }
                         )
                     }
                 }
@@ -104,6 +105,21 @@ fun SessionListScreen(
                 }) { Text("创建") }
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消") } }
+        )
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除会话") },
+            text = { Text("确定删除会话「${target.title}」吗？其中的所有消息都会一并删除，且不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { vm.delete(target) }
+                    deleteTarget = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
         )
     }
 }

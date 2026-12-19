@@ -39,6 +39,7 @@ fun MemoryScreen(
     var showAdd by remember { mutableStateOf(false) }
     var showImport by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<MemoryEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<MemoryEntity?>(null) }
     var question by remember { mutableStateOf("") }
     var summaryRequirement by remember { mutableStateOf("") }
     var appendToDoc by remember { mutableStateOf(false) }
@@ -80,7 +81,7 @@ fun MemoryScreen(
                     hasSession = sessionId > 0,
                     onToggle = { scope.launch { vm.toggle(it) } },
                     onEdit = { editing = it },
-                    onDelete = { scope.launch { vm.delete(it) } }
+                    onDelete = { deleteTarget = it }
                 )
                 1 -> MemoryAskTab(
                     question = question,
@@ -103,6 +104,21 @@ fun MemoryScreen(
                 )
             }
         }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除记忆") },
+            text = { Text("确定删除记忆「${target.content.take(40)}」吗？删除后 AI 将无法再读取，且不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { vm.delete(target) }
+                    deleteTarget = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
+        )
     }
 
     if (showAdd) {

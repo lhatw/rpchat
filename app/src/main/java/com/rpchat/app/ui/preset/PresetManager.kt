@@ -34,6 +34,7 @@ fun PresetManager(
     var importing by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var viewing by remember { mutableStateOf<PresetEntity?>(null) }
+    var deleteTarget by remember { mutableStateOf<PresetEntity?>(null) }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -117,9 +118,7 @@ fun PresetManager(
                                 onCheckedChange = { scopeCoroutine.launch { container.presetRepo.setEnabled(p, it) } }
                             )
                             IconButton(onClick = { viewing = p }) { Icon(Icons.Filled.Visibility, "查看") }
-                            IconButton(onClick = {
-                                scopeCoroutine.launch { container.presetRepo.delete(p) }
-                            }) { Icon(Icons.Filled.Delete, "删除") }
+                            IconButton(onClick = { deleteTarget = p }) { Icon(Icons.Filled.Delete, "删除") }
                         }
                     }
                 }
@@ -139,6 +138,21 @@ fun PresetManager(
                 )
             },
             confirmButton = { TextButton(onClick = { viewing = null }) { Text("关闭") } }
+        )
+    }
+
+    deleteTarget?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除预设") },
+            text = { Text("确定删除预设「${p.name}」吗？删除后不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scopeCoroutine.launch { container.presetRepo.delete(p) }
+                    deleteTarget = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
         )
     }
 }

@@ -31,6 +31,7 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
     val scope = rememberCoroutineScope()
 
     // 测试反馈改为各卡片内显示（见 ConfigCard），避免全局 Snackbar 被列表遮挡
+    var deleteTargetId by remember { mutableStateOf<String?>(null) }
 
     // 按分类分组（保留 ApiCategory.ALL 顺序，未知分类归到"其他"）
     val grouped = remember(state.profiles) {
@@ -85,7 +86,7 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
                                 onActivate = { vm.setActive(profile.id) },
                                 onEdit = { onEditProfile(profile.id) },
                                 onDuplicate = { vm.duplicateProfile(profile.id) },
-                                onDelete = { vm.deleteProfile(profile.id) },
+                                onDelete = { deleteTargetId = profile.id },
                                 onTest = { onResult ->
                                     scope.launch {
                                         val r = vm.testConnection(profile)
@@ -100,6 +101,21 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
         }
     }
 
+    deleteTargetId?.let { id ->
+        val target = state.profiles.firstOrNull { it.id == id }
+        AlertDialog(
+            onDismissRequest = { deleteTargetId = null },
+            title = { Text("删除 API 配置") },
+            text = { Text("确定删除配置「${target?.name ?: ""}」吗？删除后不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteProfile(id)
+                    deleteTargetId = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTargetId = null }) { Text("取消") } }
+        )
+    }
 }
 
 @Composable

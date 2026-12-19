@@ -80,6 +80,7 @@ fun ChatScreen(
     var longPressMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmDeleteMessages by remember { mutableStateOf(false) }
     var showSummarize by remember { mutableStateOf(false) }
     var summarizeReq by remember { mutableStateOf("总结刚才的对话，提取需要记住的事实") }
     var summarizeAppend by remember { mutableStateOf(false) }
@@ -90,11 +91,40 @@ fun ChatScreen(
         vm.error.collect { errorText = it }
     }
 
-    Scaffold(
-        topBar = {
+    // 角色背景铺满整屏（含 TopAppBar 背后），TopAppBar 半透明即可透出背景图
+    val bgModifier = remember(character?.backgroundUri, character?.backgroundColor) {
+        val uri = character?.backgroundUri
+        val color = character?.backgroundColor
+        when {
+            uri != null && java.io.File(uri).exists() -> {
+                val bmp = BitmapFactory.decodeFile(uri)?.asImageBitmap()
+                if (bmp != null) Modifier.paint(
+                    androidx.compose.ui.graphics.painter.BitmapPainter(bmp),
+                    contentScale = ContentScale.Crop
+                ) else Modifier
+            }
+            color != null -> Modifier.background(
+                runCatching { Color(android.graphics.Color.parseColor(color)) }.getOrDefault(Color.Transparent)
+            )
+            else -> Modifier
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        // 底层：角色背景（铺满，含顶栏背后）
+        Box(Modifier.matchParentSize().then(bgModifier))
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
             TopAppBar(
                 // 系统已为状态栏留位，避免 TopAppBar 再叠加一次导致顶部大片空白
                 windowInsets = WindowInsets(0, 0, 0, 0),
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                ),
                 title = {
                     Column {
                         Text(if (multiSelectMode) "选择消息（${selectedIds.size}）" else (character?.name ?: "对话"))
@@ -115,11 +145,9 @@ fun ChatScreen(
                 actions = {
                     if (multiSelectMode) {
                         TextButton(onClick = { selectedIds = messages.map { it.id }.toSet() }) { Text("全选") }
-                        IconButton(onClick = {
-                            vm.deleteMessages(selectedIds)
-                            multiSelectMode = false
-                            selectedIds = emptySet()
-                        }, enabled = selectedIds.isNotEmpty()) { Icon(Icons.Filled.Delete, "删除所选") }
+                        IconButton(onClick = { confirmDeleteMessages = true }, enabled = selectedIds.isNotEmpty()) {
+                            Icon(Icons.Filled.Delete, "删除所选")
+                        }
                     } else {
                         if (developerMode) {
                             IconButton(onClick = { showDebug = true }) { Icon(Icons.Filled.BugReport, "查看 Prompt") }
@@ -156,26 +184,10 @@ fun ChatScreen(
             scrollToBottom()
         }
 
-        val bgModifier = remember(character?.backgroundUri, character?.backgroundColor) {
-            val uri = character?.backgroundUri
-            val color = character?.backgroundColor
-            when {
-                uri != null && java.io.File(uri).exists() -> {
-                    val bmp = BitmapFactory.decodeFile(uri)?.asImageBitmap()
-                    if (bmp != null) Modifier.paint(
-                        androidx.compose.ui.graphics.painter.BitmapPainter(bmp),
-                        contentScale = ContentScale.Crop
-                    ) else Modifier
-                }
-                color != null -> Modifier.background(
-                    runCatching { Color(android.graphics.Color.parseColor(color)) }.getOrDefault(Color.Transparent)
-                )
-                else -> Modifier
-            }
-        }
-        // 角色背景只画在消息列表区，不覆盖输入区周围——
-        // 这样键盘顶起输入区时，其下方露出的是与输入区一致的底色，不会出现背景图空隙。
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        // adjustNothing 下窗口不随键盘变化，用显式 bottom padding 把输入区精确顶到键盘上方，
+        // 不依赖 imePadding，避免与 adjustResize 双重扣除产生空隙。
+        val imeBottomDp = with(density) { imeBottom.toDp() }
+        Column(Modifier.padding(padding).fillMaxSize().padding(bottom = imeBottomDp)) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -205,7 +217,7 @@ fun ChatScreen(
             }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth().then(bgModifier),
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -302,13 +314,9 @@ fun ChatScreen(
             }
 
             HorizontalDivider(thickness = 1.dp)
-            // imePadding 加在输入区本身：键盘弹出时整块输入区上移到键盘上方。
-            // background 放在 imePadding 之后，让抬升出的整块区域都是输入区底色，
-            // 不会露出角色背景图造成"空隙"观感。
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .imePadding()
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom
@@ -355,6 +363,7 @@ fun ChatScreen(
                 }
             }
         }
+        }
     }
 
     errorText?.let { msg ->
@@ -362,6 +371,23 @@ fun ChatScreen(
             modifier = Modifier.padding(8.dp),
             action = { TextButton(onClick = { errorText = null }) { Text("知道了") } }
         ) { Text(msg) }
+    }
+
+    if (confirmDeleteMessages) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteMessages = false },
+            title = { Text("删除消息") },
+            text = { Text("确定删除选中的 ${selectedIds.size} 条消息吗？删除后 AI 将无法再读取这些内容，且不可恢复。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.deleteMessages(selectedIds)
+                    confirmDeleteMessages = false
+                    multiSelectMode = false
+                    selectedIds = emptySet()
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteMessages = false }) { Text("取消") } }
+        )
     }
 
     if (showSessionConfig && session != null) {
