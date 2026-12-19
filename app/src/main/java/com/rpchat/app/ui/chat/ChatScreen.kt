@@ -299,9 +299,13 @@ fun ChatScreen(
             }
 
             HorizontalDivider(thickness = 1.dp)
+            // imePadding 加在输入区本身：键盘弹出时整块输入区上移到键盘上方。
+            // background 放在 imePadding 之后，让抬升出的整块区域都是输入区底色，
+            // 不会露出角色背景图造成"空隙"观感。
             Row(
                 Modifier
                     .fillMaxWidth()
+                    .imePadding()
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom
@@ -311,8 +315,12 @@ fun ChatScreen(
                     onValueChange = { input = it; commandSelected = -1 },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
                         .onFocusChanged { focus ->
-                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
-                            if (focus.isFocused) scope.launch { scrollToBottom() }
+                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字。
+                            // 延迟等键盘动画结束后再滚，避免被布局变化打断。
+                            if (focus.isFocused) scope.launch {
+                                kotlinx.coroutines.delay(280)
+                                scrollToBottom()
+                            }
                         },
                     placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
                     textStyle = MaterialTheme.typography.bodyMedium,

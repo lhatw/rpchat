@@ -36,6 +36,7 @@ fun CharacterScreen(
 
     var exportTarget by remember { mutableStateOf<CharacterEntity?>(null) }
     var importResult by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<com.rpchat.app.data.db.CharacterEntity?>(null) }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -117,7 +118,7 @@ fun CharacterScreen(
                                     exportTarget = character
                                     exportLauncher.launch("${character.name}.json")
                                 }) { Icon(Icons.Filled.FileDownload, "导出") }
-                                IconButton(onClick = { scope.launch { vm.delete(character) } }) { Icon(Icons.Filled.Delete, "删除") }
+                                IconButton(onClick = { deleteTarget = character }) { Icon(Icons.Filled.Delete, "删除") }
                             }
                         }
                     }
@@ -132,4 +133,20 @@ fun CharacterScreen(
         }
     }
 
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("删除角色") },
+            text = {
+                Text("确定删除「${target.name}」吗？该角色的所有会话、消息、记忆和预设都会一并删除，且不可恢复。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { vm.delete(target) }
+                    deleteTarget = null
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("取消") } }
+        )
+    }
 }
