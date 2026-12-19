@@ -25,7 +25,8 @@ fun SessionListScreen(
     container: AppContainer,
     characterId: Long,
     onBack: () -> Unit,
-    onOpenSession: (Long) -> Unit
+    onOpenSession: (Long) -> Unit,
+    onEditCharacter: (Long) -> Unit
 ) {
     val vm: CharacterViewModelForSessions = viewModel(factory = CharacterViewModelForSessions.Factory(container))
     val sessions by vm.sessions(characterId).collectAsState(initial = emptyList())
@@ -38,7 +39,12 @@ fun SessionListScreen(
         topBar = {
             TopAppBar(
                 title = { Text("「${character?.name ?: "角色"}」的会话") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") } }
+                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") } },
+                actions = {
+                    IconButton(onClick = { onEditCharacter(characterId) }) {
+                        Icon(Icons.Filled.Settings, "角色设置")
+                    }
+                }
             )
         },
         floatingActionButton = {

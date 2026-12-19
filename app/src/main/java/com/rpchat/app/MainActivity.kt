@@ -158,7 +158,8 @@ private fun AppNavigation(
                     container = container,
                     characterId = characterId,
                     onBack = { navController.popBackStack() },
-                    onOpenSession = { id -> navController.navigate("chat/$id") }
+                    onOpenSession = { id -> navController.navigate("chat/$id") },
+                    onEditCharacter = { id -> navController.navigate("character/edit/$id") }
                 )
             }
             composable(

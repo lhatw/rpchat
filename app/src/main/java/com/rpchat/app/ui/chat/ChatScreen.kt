@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.horizontalScroll
@@ -138,16 +139,18 @@ fun ChatScreen(
         }
     ) { padding ->
         val listState = rememberLazyListState()
-        LaunchedEffect(messages.size, streamingText) {
+        suspend fun scrollToBottom() {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
             if (total > 0) listState.animateScrollToItem(total - 1)
+        }
+        LaunchedEffect(messages.size, streamingText) {
+            scrollToBottom()
         }
         // 键盘弹出/收起时自动滚动到底部，避免最新消息被遮挡
         val density = LocalDensity.current
         val imeBottom = WindowInsets.ime.getBottom(density)
         LaunchedEffect(imeBottom) {
-            val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
-            if (total > 0) listState.animateScrollToItem(total - 1)
+            scrollToBottom()
         }
 
         val bgModifier = remember(character?.backgroundUri, character?.backgroundColor) {
@@ -167,7 +170,9 @@ fun ChatScreen(
                 else -> Modifier
             }
         }
-        Column(Modifier.padding(padding).fillMaxSize().imePadding().then(bgModifier)) {
+        // 说明：Manifest 已用 adjustResize，窗口会自行收缩到键盘上方；
+        // 若再加 imePadding 会二次扣除键盘高度，导致输入区上方出现大片空隙。
+        Column(Modifier.padding(padding).fillMaxSize().then(bgModifier)) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -304,7 +309,11 @@ fun ChatScreen(
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it; commandSelected = -1 },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
+                        .onFocusChanged { focus ->
+                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
+                            if (focus.isFocused) scope.launch { scrollToBottom() }
+                        },
                     placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
                     textStyle = MaterialTheme.typography.bodyMedium,
                     maxLines = 5,
