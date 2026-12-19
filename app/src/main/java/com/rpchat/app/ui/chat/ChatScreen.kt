@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -37,6 +38,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
 import com.rpchat.app.data.db.MessageEntity
 import com.rpchat.app.data.model.MessageRole
+import com.rpchat.app.domain.CharacterState
 import com.rpchat.app.ui.components.Avatar
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -204,6 +206,64 @@ fun ChatScreen(
         // 注意：不在 Column 上加 bottom padding（那会让空白区露出背景图）。
         // 键盘适配交给输入区 Row 自身的 imePadding + 外层 surface 背景。
         Column(Modifier.padding(padding).fillMaxSize()) {
+            // 角色状态面板：可折叠小卡片，展示每轮解析并持久化的结构化状态（变量/好感度/时间地点）
+            if (session?.stateEnabled == true) {
+                val stateFields = remember(session?.stateSchema) {
+                    CharacterState.fields(session?.stateSchema ?: "")
+                }
+                val stateItems = remember(session?.stateJson, stateFields) {
+                    CharacterState.items(session?.stateJson ?: "", stateFields)
+                }
+                var stateExpanded by rememberSaveable(sessionId) { mutableStateOf(true) }
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.74f)
+                    )
+                ) {
+                    Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "角色状态",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(onClick = { showSessionConfig = true }, modifier = Modifier.size(28.dp)) {
+                                Icon(Icons.Filled.Tune, "状态字段设置", modifier = Modifier.size(16.dp))
+                            }
+                            IconButton(onClick = { stateExpanded = !stateExpanded }, modifier = Modifier.size(28.dp)) {
+                                Icon(
+                                    if (stateExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    "展开/折叠角色状态",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        if (stateExpanded) {
+                            if (stateItems.none { it.second.text.isNotBlank() }) {
+                                Text(
+                                    "暂无状态，发送消息后会自动更新",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(bottom = 4.dp)
+                                )
+                            } else {
+                                FlowRow(
+                                    modifier = Modifier.padding(bottom = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    stateItems.forEach { (name, item) ->
+                                        if (item.text.isNotBlank()) StateChip(name, item)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
@@ -290,9 +350,13 @@ fun ChatScreen(
                     }
                 }
                 if (streamingText.isNotEmpty()) {
+                    // 状态面板开启时，流式气泡隐藏 <state> 状态块（落库前还会再剥离一次）
+                    val displayText = if (session?.stateEnabled == true) {
+                        CharacterState.stripForDisplay(streamingText)
+                    } else streamingText
                     item {
                         MessageBubble(
-                            message = MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = streamingText),
+                            message = MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = displayText),
                             characterName = character?.name ?: "角色",
                             characterAvatar = character?.avatarUri,
                             userName = userName,
@@ -449,6 +513,8 @@ fun ChatScreen(
             onFunctionProfiles = { memoryId, embeddingId, ttsId, imageId, mode ->
                 vm.setFunctionProfiles(memoryId, embeddingId, ttsId, imageId, mode)
             },
+            onStateConfig = { enabled, schema -> vm.setStateConfig(enabled, schema) },
+            onClearState = { vm.clearState() },
             onClearMessages = {
                 vm.clearAllMessages()
                 showSessionConfig = false
@@ -585,10 +651,24 @@ private fun MessageBubble(
     onAvatarClick: () -> Unit
 ) {
     val isUser = message.role == MessageRole.USER
-    val bubbleColor = if (isUser) MaterialTheme.colorScheme.primaryContainer
-                      else MaterialTheme.colorScheme.surfaceVariant
-    val textColor = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant
+    // 自定义外观：气泡样式（圆角/直角/胶囊/极简无底色）、圆角、透明度、聊天字体
+    val appearance = com.rpchat.app.ui.theme.LocalAppearance.current
+    val minimal = appearance.bubbleStyle == 3
+    val baseBubble = if (isUser) MaterialTheme.colorScheme.primaryContainer
+                     else MaterialTheme.colorScheme.surfaceVariant
+    val bubbleColor = if (minimal) Color.Transparent
+                      else baseBubble.copy(alpha = appearance.bubbleAlpha.coerceIn(0.1f, 1f))
+    val textColor = when {
+        minimal -> MaterialTheme.colorScheme.onSurface
+        isUser -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val bubbleShape = when (appearance.bubbleStyle) {
+        1 -> RoundedCornerShape(4.dp)
+        2 -> RoundedCornerShape(26.dp)
+        else -> RoundedCornerShape(appearance.bubbleRadius.coerceIn(0, 28).dp)
+    }
+    val fontFamily = appearance.fontFamily
     val animAlpha by animateFloatAsState(if (streaming) 0.85f else 1f, label = "alpha")
 
     Row(
@@ -606,8 +686,11 @@ private fun MessageBubble(
             modifier = Modifier
                 .widthIn(max = 300.dp)
                 .alpha(animAlpha)
-                .background(bubbleColor, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp)
+                .background(bubbleColor, bubbleShape)
+                .padding(
+                    horizontal = if (minimal) 6.dp else 14.dp,
+                    vertical = if (minimal) 4.dp else 10.dp
+                )
                 .combinedClickable(
                     enabled = !streaming,
                     onClick = onEdit,
@@ -617,18 +700,56 @@ private fun MessageBubble(
             Text(
                 if (isUser) userName else characterName,
                 style = MaterialTheme.typography.labelSmall,
-                color = textColor
+                color = if (minimal) MaterialTheme.colorScheme.primary else textColor
             )
             Spacer(Modifier.height(4.dp))
-            Text(message.content, style = MaterialTheme.typography.bodyMedium, color = textColor)
+            Text(
+                message.content,
+                style = MaterialTheme.typography.bodyMedium,
+                color = textColor,
+                fontFamily = fontFamily
+            )
             if (streaming) {
                 Spacer(Modifier.height(4.dp))
-                Text("▍", style = MaterialTheme.typography.bodyMedium, color = textColor)
+                Text("▍", style = MaterialTheme.typography.bodyMedium, color = textColor, fontFamily = fontFamily)
             }
         }
         if (isUser) {
             Spacer(Modifier.width(8.dp))
             Avatar(imagePath = userAvatar, name = userName, size = 36.dp)
+        }
+    }
+}
+
+@Composable
+private fun StateChip(name: String, item: CharacterState.Item) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.92f)
+    ) {
+        Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    item.text,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                // 0-100 的数值字段（如好感度）附加进度条，更直观
+                if (item.number != null) {
+                    Spacer(Modifier.width(6.dp))
+                    LinearProgressIndicator(
+                        progress = { (item.number / 100f).coerceIn(0f, 1f) },
+                        modifier = Modifier.width(56.dp).height(4.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.outlineVariant
+                    )
+                }
+            }
         }
     }
 }

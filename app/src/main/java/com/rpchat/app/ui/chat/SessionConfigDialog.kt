@@ -30,6 +30,8 @@ fun SessionConfigDialog(
         title: String, note: String
     ) -> Unit,
     onFunctionProfiles: (String?, String?, String?, String?, Int) -> Unit,
+    onStateConfig: (Boolean, String) -> Unit,
+    onClearState: () -> Unit,
     onClearMessages: () -> Unit
 ) {
     val configVm: ConfigViewModel = viewModel(factory = ConfigViewModel.Factory(container))
@@ -61,6 +63,13 @@ fun SessionConfigDialog(
     var ttsProfileId by remember { mutableStateOf(session?.ttsProfileId) }
     var imageProfileId by remember { mutableStateOf(session?.imageProfileId) }
     var retrievalMode by remember { mutableIntStateOf(session?.retrievalMode ?: 0) }
+    // 角色状态面板
+    var stateEnabled by remember { mutableStateOf(session?.stateEnabled ?: false) }
+    var stateFieldsText by remember {
+        mutableStateOf(
+            com.rpchat.app.domain.CharacterState.fields(session?.stateSchema ?: "").joinToString("\n")
+        )
+    }
 
     val selectedProfileName = profiles.firstOrNull { it.id == profileId }?.name ?: "全局默认"
 
@@ -170,6 +179,32 @@ fun SessionConfigDialog(
                 )
 
                 HorizontalDivider()
+                Text("角色状态面板", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("启用角色状态面板", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Switch(checked = stateEnabled, onCheckedChange = { stateEnabled = it })
+                }
+                Text(
+                    "开启后每轮要求模型在回复末尾附带 <state>JSON</state> 状态更新，解析后保存并以卡片展示在聊天页顶部；标签不会显示在消息里。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (stateEnabled) {
+                    OutlinedTextField(
+                        value = stateFieldsText, onValueChange = { stateFieldsText = it },
+                        label = { Text("状态字段（每行一个）") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp), maxLines = 8,
+                        placeholder = { Text("时间\n地点\n好感度\n心情") }
+                    )
+                    Text(
+                        "0-100 的数值字段（如好感度）会显示进度条；改名或删除字段后旧值自动清理。",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!session?.stateJson.isNullOrBlank()) {
+                        TextButton(onClick = { onClearState() }) { Text("清空当前状态值") }
+                    }
+                }
+
+                HorizontalDivider()
                 Text("工具调用", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("启用本会话工具调用", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -233,6 +268,10 @@ fun SessionConfigDialog(
                     title, note
                 )
                 onFunctionProfiles(memoryProfileId, embeddingProfileId, ttsProfileId, imageProfileId, retrievalMode)
+                onStateConfig(
+                    stateEnabled,
+                    com.rpchat.app.domain.CharacterState.encodeFields(stateFieldsText.lines())
+                )
             }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }

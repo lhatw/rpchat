@@ -19,7 +19,9 @@ class PromptBuilder {
         memoryEntries: List<MemoryEntity> = emptyList(),
         ragText: String = "",
         /** 酒馆预设的提示词模板/jailbreak，置于最前作为基础指令 */
-        presetPrompt: String = ""
+        presetPrompt: String = "",
+        /** 角色状态面板说明（开启后要求模型在回复末尾附带 <state> 状态块） */
+        statePrompt: String = ""
     ): String {
         val memoryDocText = buildString {
             if (character.memoryDoc.isNotBlank()) append(character.memoryDoc)
@@ -63,6 +65,9 @@ class PromptBuilder {
         }
         if (sessionNote.isNotBlank()) {
             parts += "【会话备注】\n" + sessionNote
+        }
+        if (statePrompt.isNotBlank()) {
+            parts += "【角色状态面板】\n" + statePrompt
         }
         if (character.exampleDialogue.isNotBlank()) {
             parts += "【示例对白】\n" + replace(character.exampleDialogue, variables)

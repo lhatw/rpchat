@@ -49,6 +49,10 @@ data class SessionEntity(
     @ColumnInfo(name = "image_profile_id") val imageProfileId: String? = null,
     @ColumnInfo(name = "retrieval_mode") val retrievalMode: Int = 0,
     @ColumnInfo(name = "last_summary_msg_id") val lastSummaryMsgId: Long = 0,
+    /** 角色状态面板：开关 / 字段定义 JSON 数组 / 当前状态 JSON 对象 */
+    @ColumnInfo(name = "state_enabled") val stateEnabled: Boolean = false,
+    @ColumnInfo(name = "state_schema") val stateSchema: String = "",
+    @ColumnInfo(name = "state_json") val stateJson: String = "",
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
 )

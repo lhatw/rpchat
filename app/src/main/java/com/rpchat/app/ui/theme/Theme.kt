@@ -5,6 +5,7 @@ import android.os.Build
 import android.graphics.drawable.ColorDrawable
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -12,11 +13,17 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 
@@ -38,11 +45,74 @@ private val DarkColors = darkColorScheme(
     surface = Color(0xFF1C1B1F)
 )
 
-/** themeMode: 0 跟随系统 1 浅色 2 深色；fontSize 为基准 16sp 时的字体缩放设置 */
+/** 聊天外观自定义：气泡样式/圆角/透明度/聊天字体（由主题提供） */
+@Immutable
+data class Appearance(
+    val bubbleStyle: Int = 0,
+    val bubbleRadius: Int = 16,
+    val bubbleAlpha: Float = 1f,
+    val chatFont: Int = 0
+) {
+    val fontFamily: FontFamily
+        get() = when (chatFont) {
+            1 -> FontFamily.Serif
+            2 -> FontFamily.Monospace
+            3 -> FontFamily.Cursive
+            else -> FontFamily.Default
+        }
+}
+
+val LocalAppearance = staticCompositionLocalOf { Appearance() }
+
+/** 由用户选择的主题色派生一套完整配色（保留 Material 的明暗层次：容器色、文字对比色等） */
+private fun seededScheme(seed: Color, dark: Boolean): ColorScheme {
+    return if (!dark) {
+        LightColors.copy(
+            primary = seed,
+            onPrimary = if (seed.luminance() > 0.55f) Color(0xFF1A1A1A) else Color.White,
+            primaryContainer = lerp(seed, Color.White, 0.72f),
+            onPrimaryContainer = lerp(seed, Color.Black, 0.55f),
+            secondary = lerp(seed, Color(0xFF6B6B6B), 0.45f),
+            onSecondary = Color.White,
+            secondaryContainer = lerp(seed, Color.White, 0.8f),
+            onSecondaryContainer = lerp(seed, Color.Black, 0.6f),
+            tertiary = lerp(seed, Color(0xFF8A6B4F), 0.4f),
+            surfaceVariant = lerp(seed, Color(0xFFF4F2F7), 0.88f),
+            onSurfaceVariant = lerp(seed, Color(0xFF49454F), 0.85f),
+            outline = lerp(seed, Color(0xFF79747E), 0.75f)
+        )
+    } else {
+        DarkColors.copy(
+            primary = lerp(seed, Color.White, 0.35f),
+            onPrimary = lerp(seed, Color.Black, 0.72f),
+            primaryContainer = lerp(seed, Color.Black, 0.42f),
+            onPrimaryContainer = lerp(seed, Color.White, 0.78f),
+            secondary = lerp(seed, Color.White, 0.45f),
+            onSecondary = Color(0xFF1C1B1F),
+            secondaryContainer = lerp(seed, Color.Black, 0.5f),
+            onSecondaryContainer = lerp(seed, Color.White, 0.8f),
+            tertiary = lerp(seed, Color.White, 0.5f),
+            surfaceVariant = lerp(seed, Color(0xFF2B2930), 0.86f),
+            onSurfaceVariant = lerp(seed, Color(0xFFCAC4D0), 0.86f),
+            outline = lerp(seed, Color(0xFF938F99), 0.8f)
+        )
+    }
+}
+
+/**
+ * themeMode: 0 跟随系统 1 浅色 2 深色；fontSize 为基准 16sp 时的字体缩放设置；
+ * themePrimary 非 0 时作为自定义主题色（优先于动态取色）；
+ * bubble* / chatFont 通过 LocalAppearance 下发给聊天气泡。
+ */
 @Composable
 fun RPChatTheme(
     themeMode: Int = 0,
     fontSize: Int = 16,
+    themePrimary: Long = 0L,
+    bubbleStyle: Int = 0,
+    bubbleRadius: Int = 16,
+    bubbleAlpha: Float = 1f,
+    chatFont: Int = 0,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -52,6 +122,7 @@ fun RPChatTheme(
         else -> isSystemInDarkTheme()
     }
     val colorScheme = when {
+        themePrimary != 0L -> seededScheme(Color(themePrimary), darkTheme)
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && themeMode == 0 ->
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         darkTheme -> DarkColors
@@ -80,7 +151,18 @@ fun RPChatTheme(
         density = baseDensity.density,
         fontScale = baseDensity.fontScale * (fontSize.coerceIn(10, 30) / 16f)
     )
-    CompositionLocalProvider(LocalDensity provides density) {
+    val appearance = remember(bubbleStyle, bubbleRadius, bubbleAlpha, chatFont) {
+        Appearance(
+            bubbleStyle = bubbleStyle,
+            bubbleRadius = bubbleRadius,
+            bubbleAlpha = bubbleAlpha,
+            chatFont = chatFont
+        )
+    }
+    CompositionLocalProvider(
+        LocalDensity provides density,
+        LocalAppearance provides appearance
+    ) {
         MaterialTheme(colorScheme = colorScheme, content = content)
     }
 }

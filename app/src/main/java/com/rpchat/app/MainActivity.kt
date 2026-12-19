@@ -45,7 +45,15 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(settings.themeMode) { themeMode = settings.themeMode }
             LaunchedEffect(settings.developerMode) { developerMode = settings.developerMode }
 
-            RPChatTheme(themeMode = themeMode, fontSize = settings.fontSize) {
+            RPChatTheme(
+                themeMode = themeMode,
+                fontSize = settings.fontSize,
+                themePrimary = settings.themePrimary,
+                bubbleStyle = settings.bubbleStyle,
+                bubbleRadius = settings.bubbleRadius,
+                bubbleAlpha = settings.bubbleAlpha,
+                chatFont = settings.chatFont
+            ) {
                 AppNavigation(
                     container = container,
                     developerMode = developerMode,

@@ -23,6 +23,11 @@ class SettingsViewModel(private val container: AppContainer) : ViewModel() {
     fun setUserAvatar(uri: String?) = viewModelScope.launch { container.settingsRepo.setUserAvatarUri(uri) }
     fun setTokenBudget(budget: Int) = viewModelScope.launch { container.settingsRepo.setTokenBudget(budget) }
     fun setToolsEnabled(enabled: Boolean) = viewModelScope.launch { container.settingsRepo.setToolsEnabled(enabled) }
+    fun setThemePrimary(argb: Long) = viewModelScope.launch { container.settingsRepo.setThemePrimary(argb) }
+    fun setBubbleStyle(style: Int) = viewModelScope.launch { container.settingsRepo.setBubbleStyle(style) }
+    fun setBubbleRadius(radius: Int) = viewModelScope.launch { container.settingsRepo.setBubbleRadius(radius) }
+    fun setBubbleAlpha(alpha: Float) = viewModelScope.launch { container.settingsRepo.setBubbleAlpha(alpha) }
+    fun setChatFont(font: Int) = viewModelScope.launch { container.settingsRepo.setChatFont(font) }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")

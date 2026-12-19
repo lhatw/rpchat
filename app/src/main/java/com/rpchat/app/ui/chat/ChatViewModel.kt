@@ -14,6 +14,7 @@ import com.rpchat.app.data.model.ChatMessage
 import com.rpchat.app.data.model.MessageRole
 import com.rpchat.app.data.model.ContextBreakdown
 import com.rpchat.app.data.model.ToolChatMessage
+import com.rpchat.app.domain.CharacterState
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -75,6 +76,21 @@ class ChatViewModel(
         memoryId: String?, embeddingId: String?, ttsId: String?, imageId: String?, mode: Int
     ) = viewModelScope.launch {
         db.sessionDao().setFunctionProfiles(sessionId, memoryId, embeddingId, ttsId, imageId, mode)
+    }
+
+    /** 角色状态面板：开关与字段定义（字段减少/改名时自动清理无效状态值） */
+    fun setStateConfig(enabled: Boolean, schema: String) = viewModelScope.launch {
+        val current = db.sessionDao().getById(sessionId)
+        if (!current?.stateJson.isNullOrBlank()) {
+            val cleaned = CharacterState.merge(current!!.stateJson, com.google.gson.JsonObject(), CharacterState.fields(schema))
+            db.sessionDao().setStateJson(sessionId, cleaned)
+        }
+        db.sessionDao().updateStateConfig(sessionId, enabled, schema)
+    }
+
+    /** 清空当前状态值（保留字段定义与开关） */
+    fun clearState() = viewModelScope.launch {
+        db.sessionDao().setStateJson(sessionId, "")
     }
 
     /** 发送用户输入并生成 AI 回复（支持斜杠指令） */
@@ -216,9 +232,10 @@ class ChatViewModel(
     private suspend fun clearAllMessagesInternal(): Boolean {
         if (_generating.value) return false
         db.messageDao().deleteBySession(sessionId)
-        // 清空后旧摘要/总结节点必须失效，否则 AI 仍会“记得”已清空的内容
+        // 清空后旧摘要/总结节点/角色状态必须失效，否则 AI 仍会“记得”已清空的内容
         db.summaryDao().deleteBySession(sessionId)
         db.sessionDao().setLastSummaryMsgId(sessionId, 0)
+        db.sessionDao().setStateJson(sessionId, "")
         // 保留角色开场白作为第一条 AI 消息
         val char = character.value
         if (!char?.opening.isNullOrBlank()) {
@@ -354,7 +371,10 @@ class ChatViewModel(
             sessionMemoryDoc = s?.sessionMemoryDoc ?: "",
             memoryEntries = memoryEntries,
             ragText = ragText,
-            presetPrompt = preset.promptTemplate
+            presetPrompt = preset.promptTemplate,
+            statePrompt = if (s?.stateEnabled == true) {
+                CharacterState.buildPrompt(CharacterState.fields(s.stateSchema), s.stateJson)
+            } else ""
         )
         val memoryTokensText = buildString {
             if (char.memoryDoc.isNotBlank()) append(char.memoryDoc)
@@ -405,6 +425,23 @@ class ChatViewModel(
         }
     }
 
+    /**
+     * 解析模型回复末尾的 <state>{...}</state> 状态块：
+     * 标签及其中 JSON 从正文剥离（不展示/不落库），字段值合并进会话当前状态并持久化。
+     * 未开启状态面板或没有合法状态块时原样返回（仅清理被截断的未闭合标签）。
+     */
+    private suspend fun applyStateUpdate(raw: String): String {
+        val s = db.sessionDao().getById(sessionId) ?: return raw
+        if (!s.stateEnabled) return raw
+        val (clean, updates) = CharacterState.parseBlock(raw)
+        if (updates != null) {
+            val fields = CharacterState.fields(s.stateSchema)
+            val merged = CharacterState.merge(s.stateJson, updates, fields)
+            if (merged != s.stateJson) db.sessionDao().setStateJson(sessionId, merged)
+        }
+        return clean
+    }
+
     /** 普通流式生成 */
     private fun generateStream(profile: ApiProfile, requestMessages: List<ChatMessage>) {
         _debugPrompt.value = debugDump(profile.model, requestMessages)
@@ -430,10 +467,14 @@ class ChatViewModel(
                 // 取消后仍需落库已生成内容，必须在 NonCancellable 中执行挂起操作
                 withContext(NonCancellable) {
                     if (!failed && sb.isNotBlank()) {
-                        db.messageDao().insert(
-                            MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = sb.toString())
-                        )
-                        touchSession()
+                        // 状态面板：剥离 <state> 块并更新会话状态后再落库
+                        val clean = applyStateUpdate(sb.toString())
+                        if (clean.isNotBlank()) {
+                            db.messageDao().insert(
+                                MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = clean)
+                            )
+                            touchSession()
+                        }
                     }
                     _streamingText.value = ""
                     _generating.value = false
@@ -497,10 +538,13 @@ class ChatViewModel(
                     if (finalAnswer.isBlank()) {
                         _error.send("模型未返回内容")
                     } else {
-                        db.messageDao().insert(
-                            MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = finalAnswer)
-                        )
-                        touchSession()
+                        val clean = applyStateUpdate(finalAnswer)
+                        if (clean.isNotBlank()) {
+                            db.messageDao().insert(
+                                MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = clean)
+                            )
+                            touchSession()
+                        }
                     }
                 }
             } finally {
@@ -653,7 +697,10 @@ class ChatViewModel(
                 ttsProfileId = s.ttsProfileId,
                 imageProfileId = s.imageProfileId,
                 retrievalMode = s.retrievalMode,
-                lastSummaryMsgId = 0L
+                lastSummaryMsgId = 0L,
+                stateEnabled = s.stateEnabled,
+                stateSchema = s.stateSchema,
+                stateJson = s.stateJson
             )
         )
         // 复制会话级记忆条目到新会话

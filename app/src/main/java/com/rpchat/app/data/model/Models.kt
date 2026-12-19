@@ -88,6 +88,12 @@ data class ChatSession(
     val retrievalMode: Int = 0,
     /** 上次记忆总结覆盖到的消息 id（增量总结起点） */
     val lastSummaryMsgId: Long = 0,
+    /** 角色状态面板：是否启用（每轮要求模型附带 <state>{...}</state> 并解析持久化） */
+    val stateEnabled: Boolean = false,
+    /** 状态字段定义（JSON 字符串数组；为空用默认字段 时间/地点/好感度/心情） */
+    val stateSchema: String = "",
+    /** 当前状态值（JSON 对象，键为字段名） */
+    val stateJson: String = "",
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )
@@ -227,5 +233,15 @@ data class AppSettings(
     /** 全局默认 token 预算 */
     val tokenBudget: Int = 8000,
     /** 全局工具调用开关 */
-    val toolsEnabled: Boolean = false
+    val toolsEnabled: Boolean = false,
+    /** 自定义主题色 ARGB（0 表示不自定义） */
+    val themePrimary: Long = 0L,
+    /** 气泡样式：0 圆角 1 直角 2 胶囊 3 极简（无底色） */
+    val bubbleStyle: Int = 0,
+    /** 气泡圆角 dp（圆角样式生效） */
+    val bubbleRadius: Int = 16,
+    /** 气泡不透明度 0.2..1.0 */
+    val bubbleAlpha: Float = 1f,
+    /** 聊天字体：0 默认 1 衬线 2 等宽 3 手写 */
+    val chatFont: Int = 0
 )

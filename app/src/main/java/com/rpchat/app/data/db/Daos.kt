@@ -95,6 +95,12 @@ interface SessionDao {
     @Query("UPDATE sessions SET last_summary_msg_id = :msgId WHERE id = :id")
     suspend fun setLastSummaryMsgId(id: Long, msgId: Long)
 
+    @Query("UPDATE sessions SET state_enabled = :enabled, state_schema = :schema WHERE id = :id")
+    suspend fun updateStateConfig(id: Long, enabled: Boolean, schema: String)
+
+    @Query("UPDATE sessions SET state_json = :json WHERE id = :id")
+    suspend fun setStateJson(id: Long, json: String)
+
     @Query("UPDATE sessions SET memory_profile_id = :memoryId, embedding_profile_id = :embeddingId, " +
             "tts_profile_id = :ttsId, image_profile_id = :imageId, retrieval_mode = :mode WHERE id = :id")
     suspend fun setFunctionProfiles(

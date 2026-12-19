@@ -2,9 +2,13 @@ package com.rpchat.app.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -12,9 +16,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
 import com.rpchat.app.ui.components.AvatarPicker
@@ -22,7 +29,7 @@ import com.rpchat.app.ui.preset.PresetManager
 import com.rpchat.app.data.model.PresetScope
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     container: AppContainer,
@@ -157,6 +164,129 @@ fun SettingsScreen(
                 steps = 11,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+
+            // ===== 自定义外观：主题色 / 气泡样式 / 圆角 / 透明度 / 聊天字体 =====
+            Text("主题色", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            val themeSwatches = listOf(
+                0xFF6750A4L, 0xFF1E88E5L, 0xFF00897BL, 0xFF43A047L, 0xFF00ACC1L,
+                0xFFFB8C00L, 0xFFE53935L, 0xFFD81B60L, 0xFF8E24AAL, 0xFF6D4C41L,
+                0xFF3949ABL, 0xFF546E7AL
+            )
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val defaultSelected = settings.themePrimary == 0L
+                Box(
+                    Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary)
+                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .clickable { vm.setThemePrimary(0L) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (defaultSelected) {
+                        Icon(
+                            Icons.Filled.Check, "默认主题色",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                themeSwatches.forEach { argb ->
+                    val selected = settings.themePrimary == argb
+                    Box(
+                        Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                if (selected) 2.dp else 0.dp,
+                                if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                CircleShape
+                            )
+                            .clickable { vm.setThemePrimary(argb) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (selected) {
+                            Icon(
+                                Icons.Filled.Check, "已选主题色",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Text(
+                if (settings.themePrimary == 0L) "当前：默认（跟随系统取色/内置紫）· 点色块切换" else "当前：自定义主题色",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+            )
+
+            Text("气泡样式", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            val bubbleStyleLabels = listOf("圆角", "直角", "胶囊", "极简")
+            FlowRow(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                bubbleStyleLabels.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = settings.bubbleStyle == index,
+                        onClick = { vm.setBubbleStyle(index) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            if (settings.bubbleStyle == 0) {
+                Text(
+                    "气泡圆角：${settings.bubbleRadius}dp",
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+                Slider(
+                    value = settings.bubbleRadius.toFloat(),
+                    onValueChange = { vm.setBubbleRadius(it.roundToInt()) },
+                    valueRange = 0f..28f,
+                    steps = 27,
+                    modifier = Modifier.padding(horizontal = 16.dp)
+                )
+            }
+            Text(
+                "气泡不透明度：${(settings.bubbleAlpha * 100).roundToInt()}%",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            Slider(
+                value = settings.bubbleAlpha.coerceIn(0.2f, 1f),
+                onValueChange = { v ->
+                    // 量化到 5% 步进，避免拖动时每帧写盘
+                    val a = (v * 20f).roundToInt() / 20f
+                    if (a != settings.bubbleAlpha) vm.setBubbleAlpha(a)
+                },
+                valueRange = 0.2f..1f,
+                steps = 15,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+
+            Text("聊天字体", modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            val chatFontLabels = listOf("默认", "衬线", "等宽", "手写")
+            FlowRow(
+                Modifier.padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                chatFontLabels.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = settings.chatFont == index,
+                        onClick = { vm.setChatFont(index) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
 
             SectionTitle("高级")
             SwitchRow("启用工具调用（function calling）", settings.toolsEnabled) {

@@ -132,10 +132,19 @@ val MIGRATION_7_8 = object : Migration(7, 8) {
     }
 }
 
+/** v8 → v9：会话增加角色状态面板字段（开关 / 字段定义 / 当前状态） */
+val MIGRATION_8_9 = object : Migration(8, 9) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN state_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN state_schema TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN state_json TEXT NOT NULL DEFAULT ''")
+    }
+}
+
 @Database(
     entities = [CharacterEntity::class, SessionEntity::class, MessageEntity::class, MemoryEntity::class,
         SummaryEntity::class, SkillEntity::class, PresetEntity::class],
-    version = 8,
+    version = 9,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -159,7 +168,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rpchat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
                     // 兜底：遇到无法处理的旧版本数据库时重建，避免启动崩溃（本机测试可接受）
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }
