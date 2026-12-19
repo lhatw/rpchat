@@ -1,0 +1,289 @@
+package com.rpchat.app.ui.config
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rpchat.app.data.model.ApiCategory
+import com.rpchat.app.data.model.ApiProfile
+import com.rpchat.app.AppContainer
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ConfigScreen(container: AppContainer) {
+    val vm: ConfigViewModel = viewModel(factory = ConfigViewModel.Factory(container))
+    val state by vm.state.collectAsState()
+    val scope = rememberCoroutineScope()
+
+    var editing by remember { mutableStateOf<ApiProfile?>(null) }
+    var showEditor by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<String?>(null) }
+
+    // 按分类分组（保留 ApiCategory.ALL 顺序，未知分类归到"其他"）
+    val grouped = remember(state.profiles) {
+        ApiCategory.ALL.associateWith { cat ->
+            state.profiles.filter { (it.category.ifBlank { ApiCategory.CHAT }) == cat }
+        }.filterValues { it.isNotEmpty() }
+    }
+
+    Scaffold(
+        topBar = { TopAppBar(title = { Text("API 配置") }) },
+        floatingActionButton = {
+            FloatingActionButton(onClick = {
+                editing = null
+                showEditor = true
+            }) { Icon(Icons.Filled.Add, "新增配置") }
+        }
+    ) { padding ->
+        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
+            Text(
+                "仅本机测试使用 · 配置保存在本地，API Key 混淆存储",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+            )
+            if (state.profiles.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Filled.CloudOff, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outline)
+                        Spacer(Modifier.height(12.dp))
+                        Text("还没有 API 配置", style = MaterialTheme.typography.titleMedium)
+                        Text("点右下角 + 添加你的第一个配置", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    grouped.forEach { (category, profiles) ->
+                        item(key = "header_$category") {
+                            Text(
+                                "$category（${profiles.size}）",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                        }
+                        items(profiles, key = { it.id }) { profile ->
+                            ConfigCard(
+                                profile = profile,
+                                isActive = profile.id == state.activeProfileId,
+                                onActivate = { vm.setActive(profile.id) },
+                                onEdit = { editing = profile; showEditor = true },
+                                onDuplicate = { vm.duplicateProfile(profile.id) },
+                                onDelete = { vm.deleteProfile(profile.id) },
+                                onTest = {
+                                    testing = true
+                                    testResult = null
+                                    scope.launch {
+                                        val r = vm.testConnection(profile)
+                                        testResult = r.error ?: r.content
+                                        testing = false
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            if (testing) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            testResult?.let { msg ->
+                Snackbar(modifier = Modifier.padding(8.dp)) { Text(msg) }
+            }
+        }
+    }
+
+    if (showEditor) {
+        ConfigEditorDialog(
+            initial = editing,
+            showKeyPlain = false,
+            onDismiss = { showEditor = false },
+            onSave = { profile ->
+                vm.saveProfile(profile)
+                if (state.activeProfileId == null) vm.setActive(profile.id)
+                showEditor = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun ConfigCard(
+    profile: ApiProfile,
+    isActive: Boolean,
+    onActivate: () -> Unit,
+    onEdit: () -> Unit,
+    onDuplicate: () -> Unit,
+    onDelete: () -> Unit,
+    onTest: () -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
+        colors = CardDefaults.cardColors(
+            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
+            else MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Api, null)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(profile.name, style = MaterialTheme.typography.titleMedium)
+                    Text(profile.model, style = MaterialTheme.typography.bodySmall)
+                }
+                if (isActive) {
+                    AssistChip(onClick = {}, label = { Text("使用中") }, leadingIcon = { Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp)) })
+                }
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
+                }
+            }
+            if (expanded) {
+                Spacer(Modifier.height(8.dp))
+                InfoRow("Base URL", profile.baseUrl)
+                InfoRow("模型", profile.model)
+                InfoRow("API Key", profile.maskedKey())
+                InfoRow("参数", "temp=${profile.temperature} · top_p=${profile.topP} · max=${profile.maxTokens} · 上下文=${profile.contextMessages}条")
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!isActive) Button(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("设为默认") }
+                    OutlinedButton(onClick = onTest, modifier = Modifier.weight(1f)) { Text("测试连接") }
+                    IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "编辑") }
+                    IconButton(onClick = onDuplicate) { Icon(Icons.Filled.ContentCopy, "复制") }
+                    IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "删除") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text("$label：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConfigEditorDialog(
+    initial: ApiProfile?,
+    showKeyPlain: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (ApiProfile) -> Unit
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var category by remember { mutableStateOf(initial?.category ?: ApiCategory.CHAT) }
+    var categoryExpanded by remember { mutableStateOf(false) }
+    var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
+    var apiKey by remember { mutableStateOf(initial?.apiKey ?: "") }
+    var model by remember { mutableStateOf(initial?.model ?: "") }
+    var temperature by remember { mutableStateOf((initial?.temperature ?: 0.8f).toString()) }
+    var topP by remember { mutableStateOf((initial?.topP ?: 0.9f).toString()) }
+    var maxTokens by remember { mutableStateOf((initial?.maxTokens ?: 2048).toString()) }
+    var contextMessages by remember { mutableStateOf((initial?.contextMessages ?: 40).toString()) }
+    var keyVisible by remember { mutableStateOf(showKeyPlain) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "新增 API 配置" else "编辑 API 配置") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Field("配置名称", name) { name = it }
+                ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
+                    OutlinedTextField(
+                        value = category, onValueChange = {}, readOnly = true,
+                        label = { Text("配置分类") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(categoryExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
+                        ApiCategory.ALL.forEach { cat ->
+                            DropdownMenuItem(
+                                text = { Text(cat) },
+                                onClick = { category = cat; categoryExpanded = false }
+                            )
+                        }
+                    }
+                }
+                Field("Base URL（到 /v1 为止）", baseUrl) { baseUrl = it }
+                OutlinedTextField(
+                    value = apiKey, onValueChange = { apiKey = it },
+                    label = { Text("API Key") }, modifier = Modifier.fillMaxWidth(),
+                    visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        IconButton(onClick = { keyVisible = !keyVisible }) {
+                            Icon(if (keyVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, null)
+                        }
+                    }
+                )
+                Field("模型名", model) { model = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { Field("temperature", temperature) { temperature = it } }
+                    Box(Modifier.weight(1f)) { Field("top_p", topP) { topP = it } }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.weight(1f)) { Field("max_tokens", maxTokens, KeyboardType.Number) { maxTokens = it } }
+                    Box(Modifier.weight(1f)) { Field("上下文条数", contextMessages, KeyboardType.Number) { contextMessages = it } }
+                }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (name.isBlank() || baseUrl.isBlank() || model.isBlank()) {
+                    error = "名称、Base URL、模型名必填"
+                    return@TextButton
+                }
+                val profile = ApiProfile(
+                    id = initial?.id ?: UUID.randomUUID().toString(),
+                    name = name.trim(),
+                    baseUrl = baseUrl.trim(),
+                    apiKey = apiKey.trim(),
+                    model = model.trim(),
+                    category = category,
+                    temperature = temperature.toFloatOrNull() ?: 0.8f,
+                    topP = topP.toFloatOrNull() ?: 0.9f,
+                    maxTokens = maxTokens.toIntOrNull() ?: 2048,
+                    contextMessages = contextMessages.toIntOrNull() ?: 40,
+                    createdAt = initial?.createdAt ?: System.currentTimeMillis()
+                )
+                onSave(profile)
+            }) { Text("保存") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
+    )
+}
+
+@Composable
+private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value, onValueChange = onChange,
+        label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        singleLine = true
+    )
+}

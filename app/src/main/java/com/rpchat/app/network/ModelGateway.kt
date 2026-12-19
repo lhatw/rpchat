@@ -1,0 +1,329 @@
+package com.rpchat.app.network
+
+import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
+import com.rpchat.app.data.model.ApiProfile
+import com.rpchat.app.data.model.ChatMessage
+import com.rpchat.app.data.model.MessageRole
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.TimeUnit
+
+/** OpenAI 兼容网关：支持 SSE 流式输出与最小连接测试 */
+class ModelGateway {
+    private val gson = Gson()
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(30, TimeUnit.SECONDS)
+        .readTimeout(120, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    data class ChatResult(val content: String, val error: String? = null)
+
+    /** 流式聊天，产出增量文本片段；出错时发出 error 片段 */
+    fun chatStream(
+        profile: ApiProfile,
+        messages: List<ChatMessage>
+    ): Flow<ChatResult> = flow {
+        val url = profile.normalizedBaseUrl() + "/chat/completions"
+        val body = ChatRequest(
+            model = profile.model,
+            messages = messages.map { Msg(role = it.role.name.lowercase(), content = it.content) },
+            temperature = profile.temperature,
+            top_p = profile.topP,
+            max_tokens = profile.maxTokens,
+            stream = true
+        )
+        val json = gson.toJson(body)
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${profile.apiKey}")
+            .header("Content-Type", "application/json")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+
+        try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val err = response.body?.string() ?: ""
+                    emit(ChatResult("", parseError(response.code, err)))
+                    return@use
+                }
+                val source = response.body?.source() ?: run {
+                    emit(ChatResult("", "空响应体"))
+                    return@use
+                }
+                while (!source.exhausted()) {
+                    val line = source.readUtf8Line() ?: continue
+                    if (!line.startsWith("data:")) continue
+                    val data = line.removePrefix("data:").trim()
+                    if (data.isEmpty() || data == "[DONE]") continue
+                    if (data.startsWith("{")) {
+                        val chunk = runCatching {
+                            gson.fromJson(data, ChatChunk::class.java)
+                        }.getOrNull()
+                        val delta = chunk?.choices?.firstOrNull()?.delta?.content
+                        if (!delta.isNullOrEmpty()) {
+                            emit(ChatResult(delta))
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            emit(ChatResult("", "网络错误：${e.message ?: "未知"}"))
+        }
+    }.flowOn(Dispatchers.IO)
+
+    /** 连接测试：发一条最小非流式请求，返回耗时或错误 */
+    suspend fun testConnection(profile: ApiProfile): ChatResult =
+        withIO {
+            val url = profile.normalizedBaseUrl() + "/chat/completions"
+            val body = ChatRequest(
+                model = profile.model,
+                messages = listOf(Msg("user", "ping")),
+                temperature = 0f,
+                max_tokens = 4,
+                stream = false
+            )
+            val json = gson.toJson(body)
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${profile.apiKey}")
+                .header("Content-Type", "application/json")
+                .post(json.toRequestBody("application/json".toMediaType()))
+                .build()
+            val start = System.currentTimeMillis()
+            try {
+                client.newCall(request).execute().use { response ->
+                    val resp = response.body?.string() ?: ""
+                    if (response.isSuccessful) {
+                        ChatResult("连接成功，耗时 ${System.currentTimeMillis() - start} ms")
+                    } else {
+                        ChatResult("", parseError(response.code, resp))
+                    }
+                }
+            } catch (e: Exception) {
+                ChatResult("", "网络错误：${e.message ?: "未知"}")
+            }
+        }
+
+    /** 一次性问答（记忆提问用）：非流式请求，返回完整回答或错误 */
+    suspend fun askOnce(
+        profile: ApiProfile,
+        systemPrompt: String,
+        question: String
+    ): ChatResult = withIO {
+        val url = profile.normalizedBaseUrl() + "/chat/completions"
+        val body = ChatRequest(
+            model = profile.model,
+            messages = listOf(
+                Msg("system", systemPrompt),
+                Msg("user", question)
+            ),
+            temperature = profile.temperature,
+            top_p = profile.topP,
+            max_tokens = profile.maxTokens,
+            stream = false
+        )
+        val json = gson.toJson(body)
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${profile.apiKey}")
+            .header("Content-Type", "application/json")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val resp = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    return@use ChatResult("", parseError(response.code, resp))
+                }
+                val content = runCatching {
+                    gson.fromJson(resp, NonStreamResponse::class.java)
+                        ?.choices?.firstOrNull()?.message?.content
+                }.getOrNull()
+                ChatResult(content ?: "（模型未返回内容）")
+            }
+        } catch (e: Exception) {
+            ChatResult("", "网络错误：${e.message ?: "未知"}")
+        }
+    }
+
+    data class ToolCallResult(
+        val content: String?,
+        val toolCalls: List<ToolCall>,
+        val error: String? = null
+    )
+    data class ToolCall(val id: String, val name: String, val argumentsJson: String)
+
+    /**
+     * 支持 function calling 的非流式请求。
+     * @param messages 会话消息（可含 tool 角色的消息）
+     * @param tools OpenAI tools 数组
+     */
+    suspend fun chatWithTools(
+        profile: ApiProfile,
+        messages: List<com.rpchat.app.data.model.ToolChatMessage>,
+        tools: List<Map<String, Any>>
+    ): ToolCallResult = withIO {
+        val url = profile.normalizedBaseUrl() + "/chat/completions"
+        val msgs = messages.map { m ->
+            ToolsMsg(
+                role = m.role,
+                content = m.content,
+                toolCallId = m.toolCallId,
+                toolCalls = m.toolCalls?.map { tc ->
+                    ToolsMsg.ToolCallOut(
+                        id = tc.id,
+                        function = ToolsMsg.FuncOut(tc.name, tc.arguments)
+                    )
+                }
+            )
+        }
+        val body = ToolsRequest(
+            model = profile.model,
+            messages = msgs,
+            temperature = profile.temperature,
+            top_p = profile.topP,
+            max_tokens = profile.maxTokens,
+            stream = false,
+            tools = tools
+        )
+        val json = gson.toJson(body)
+        val request = Request.Builder()
+            .url(url)
+            .header("Authorization", "Bearer ${profile.apiKey}")
+            .header("Content-Type", "application/json")
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        try {
+            client.newCall(request).execute().use { response ->
+                val resp = response.body?.string() ?: ""
+                if (!response.isSuccessful) {
+                    return@use ToolCallResult(null, emptyList(), parseError(response.code, resp))
+                }
+                val parsed = gson.fromJson(resp, ToolsResponse::class.java)
+                val message = parsed?.choices?.firstOrNull()?.message
+                val calls = message?.tool_calls?.map { tc ->
+                    ToolCall(
+                        id = tc.id ?: "",
+                        name = tc.function?.name ?: "",
+                        argumentsJson = tc.function?.arguments ?: "{}"
+                    )
+                } ?: emptyList()
+                ToolCallResult(message?.content, calls)
+            }
+        } catch (e: Exception) {
+            ToolCallResult(null, emptyList(), "网络错误：${e.message ?: "未知"}")
+        }
+    }
+
+    /** 调用 OpenAI 兼容 /embeddings 端点，返回向量列表 */
+    suspend fun embed(profile: ApiProfile, texts: List<String>): Result<List<List<Float>>> = withIO {
+        try {
+            val url = profile.normalizedBaseUrl() + "/embeddings"
+            val body = mapOf("model" to profile.model, "input" to texts)
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${profile.apiKey}")
+                .header("Content-Type", "application/json")
+                .post(gson.toJson(body).toRequestBody("application/json".toMediaType()))
+                .build()
+            client.newCall(request).execute().use { resp ->
+                val respBody = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) {
+                    return@withIO Result.failure(Exception(parseError(resp.code, respBody)))
+                }
+                val parsed = gson.fromJson(respBody, EmbeddingResponse::class.java)
+                val vectors = parsed?.data?.sortedBy { it.index }?.map { it.embedding } ?: emptyList()
+                Result.success(vectors)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun <T> withIO(block: suspend () -> T): T =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { block() }
+
+    private fun parseError(code: Int, body: String): String = when (code) {
+        401, 403 -> "鉴权失败：API Key 无效或无权限（$code）"
+        404 -> "模型或端点不存在（404），请检查 Base URL 与模型名"
+        429 -> "请求过于频繁或额度不足（429）"
+        500, 502, 503 -> "服务端错误（$code）"
+        else -> {
+            val msg = runCatching {
+                gson.fromJson(body, ErrorResponse::class.java)?.error?.message
+            }.getOrNull()
+            "请求失败（$code）：${msg ?: body.take(120)}"
+        }
+    }
+
+    private data class ChatRequest(
+        val model: String,
+        val messages: List<Msg>,
+        val temperature: Float,
+        @SerializedName("top_p") val top_p: Float = 1f,
+        @SerializedName("max_tokens") val max_tokens: Int = 2048,
+        val stream: Boolean = true
+    )
+
+    private data class Msg(val role: String, val content: String)
+
+    private data class ChatChunk(
+        val choices: List<Choice>? = null
+    ) {
+        data class Choice(val delta: Delta? = null)
+        data class Delta(val content: String? = null)
+    }
+
+    private data class ErrorResponse(val error: ErrorDetail? = null) {
+        data class ErrorDetail(val message: String? = null)
+    }
+
+    private data class NonStreamResponse(val choices: List<Choice>? = null) {
+        data class Choice(val message: Msg? = null)
+    }
+
+    // ===== Function calling DTO =====
+    private class ToolsMsg(
+        val role: String,
+        val content: String? = null,
+        @SerializedName("tool_call_id") val toolCallId: String? = null,
+        @SerializedName("tool_calls") val toolCalls: List<ToolCallOut>? = null
+    ) {
+        class ToolCallOut(val id: String, val type: String = "function", val function: FuncOut)
+        class FuncOut(val name: String, val arguments: String)
+    }
+
+    private class ToolsRequest(
+        val model: String,
+        val messages: List<ToolsMsg>,
+        val temperature: Float,
+        @SerializedName("top_p") val top_p: Float,
+        @SerializedName("max_tokens") val max_tokens: Int,
+        val stream: Boolean,
+        val tools: List<Map<String, Any>>
+    )
+
+    private class EmbeddingResponse(val data: List<EmbeddingData>? = null) {
+        class EmbeddingData(val index: Int = 0, val embedding: List<Float> = emptyList())
+    }
+
+    private class ToolsResponse(val choices: List<ToolsChoice>? = null) {
+        class ToolsChoice(val message: ToolsAssistantMessage? = null)
+    }
+    private class ToolsAssistantMessage(
+        val content: String? = null,
+        @SerializedName("tool_calls") val tool_calls: List<ToolCallIn>? = null
+    ) {
+        class ToolCallIn(val id: String? = null, val function: FuncIn? = null)
+        class FuncIn(val name: String? = null, val arguments: String? = null)
+    }
+}

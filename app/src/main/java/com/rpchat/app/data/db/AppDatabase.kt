@@ -1,0 +1,118 @@
+package com.rpchat.app.data.db
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+import com.rpchat.app.data.model.MessageRole
+
+class Converters {
+    @androidx.room.TypeConverter
+    fun roleToString(role: MessageRole): String = role.name
+
+    @androidx.room.TypeConverter
+    fun stringToRole(value: String): MessageRole =
+        runCatching { MessageRole.valueOf(value) }.getOrDefault(MessageRole.USER)
+}
+
+/** v1 → v2：会话表增加独立设置字段；新增 memories 表 */
+val MIGRATION_1_2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN use_session_override INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN override_profile_id TEXT")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN override_model TEXT")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN temperature REAL")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN top_p REAL")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN max_tokens INTEGER")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN context_messages INTEGER")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN session_memory_doc TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN rag_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN rag_top_k INTEGER NOT NULL DEFAULT 3")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS memories (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "character_id INTEGER NOT NULL DEFAULT 0, " +
+                "session_id INTEGER NOT NULL DEFAULT 0, " +
+                "content TEXT NOT NULL, " +
+                "category TEXT NOT NULL DEFAULT '', " +
+                "enabled INTEGER NOT NULL DEFAULT 1, " +
+                "created_at INTEGER NOT NULL, " +
+                "updated_at INTEGER NOT NULL)"
+        )
+        // 注意：不要在此创建 Entity 未声明的索引，否则 Room 迁移后 schema 校验会失败导致启动崩溃
+    }
+}
+
+/** v2 → v3：会话增加上下文策略/预算/工具开关；新增 context_summaries、skills 表 */
+val MIGRATION_2_3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN context_strategy INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN token_budget INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN tools_enabled INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS context_summaries (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "session_id INTEGER NOT NULL, " +
+                "level INTEGER NOT NULL DEFAULT 0, " +
+                "start_msg_id INTEGER NOT NULL DEFAULT 0, " +
+                "end_msg_id INTEGER NOT NULL DEFAULT 0, " +
+                "content TEXT NOT NULL, " +
+                "token_estimate INTEGER NOT NULL DEFAULT 0, " +
+                "created_at INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS skills (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "description TEXT NOT NULL DEFAULT '', " +
+                "path TEXT NOT NULL, " +
+                "enabled INTEGER NOT NULL DEFAULT 0, " +
+                "builtin INTEGER NOT NULL DEFAULT 0, " +
+                "created_at INTEGER NOT NULL)"
+        )
+    }
+}
+
+/** v3 → v4：会话增加记忆助手专用 API 配置 id */
+val MIGRATION_3_4 = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN memory_profile_id TEXT")
+    }
+}
+
+@Database(
+    entities = [CharacterEntity::class, SessionEntity::class, MessageEntity::class, MemoryEntity::class,
+        SummaryEntity::class, SkillEntity::class],
+    version = 4,
+    exportSchema = false
+)
+@TypeConverters(Converters::class)
+abstract class AppDatabase : RoomDatabase() {
+    abstract fun characterDao(): CharacterDao
+    abstract fun sessionDao(): SessionDao
+    abstract fun messageDao(): MessageDao
+    abstract fun memoryDao(): MemoryDao
+    abstract fun summaryDao(): SummaryDao
+    abstract fun skillDao(): SkillDao
+
+    companion object {
+        @Volatile
+        private var instance: AppDatabase? = null
+
+        fun get(context: Context): AppDatabase =
+            instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
+                    context.applicationContext,
+                    AppDatabase::class.java,
+                    "rpchat.db"
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    // 兜底：遇到无法处理的旧版本数据库时重建，避免启动崩溃（本机测试可接受）
+                    .fallbackToDestructiveMigration()
+                    .build().also { instance = it }
+            }
+    }
+}
