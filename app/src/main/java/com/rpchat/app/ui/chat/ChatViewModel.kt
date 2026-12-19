@@ -51,9 +51,20 @@ class ChatViewModel(
     private val _contextBreakdown = MutableStateFlow(ContextBreakdown())
     val contextBreakdown: StateFlow<ContextBreakdown> = _contextBreakdown.asStateFlow()
 
+    /** 当前实际使用的检索方式描述（显示给用户） */
+    private val _retrievalUsed = MutableStateFlow("未启用")
+    val retrievalUsed: StateFlow<String> = _retrievalUsed.asStateFlow()
+
     /** 更新上下文策略/预算/工具开关 */
     fun updateContextTools(strategy: Int, budget: Int, tools: Boolean) = viewModelScope.launch {
         db.sessionDao().updateContextTools(sessionId, strategy, budget, tools, System.currentTimeMillis())
+    }
+
+    /** 更新各功能专用 API 配置与检索方式 */
+    fun setFunctionProfiles(
+        memoryId: String?, embeddingId: String?, ttsId: String?, imageId: String?, mode: Int
+    ) = viewModelScope.launch {
+        db.sessionDao().setFunctionProfiles(sessionId, memoryId, embeddingId, ttsId, imageId, mode)
     }
 
     /** 发送用户输入并生成 AI 回复（支持斜杠指令） */
@@ -227,25 +238,42 @@ class ChatViewModel(
         val userName = settings.userName
         val memoryEntries = db.memoryDao().getForChatOnce(char.id, sessionId)
 
-        // RAG：优先用向量检索 API（若配置了），否则本地字符二元组
+        // RAG：按会话检索方式（自动/本地/向量）召回
         var ragText = ""
         if (s?.ragEnabled == true) {
             val lastUser = historyEntities.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
-            val vectorProfile = container.embeddingRepo.findEmbeddingProfile()
-            val scored = if (vectorProfile != null) {
+            val mode = s.retrievalMode
+            val allState = container.apiConfigRepo.state.first()
+            val sessionVectorProfile = s.embeddingProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+            val vectorProfile = sessionVectorProfile ?: container.embeddingRepo.findEmbeddingProfile()
+
+            val useVector = when (mode) {
+                1 -> false
+                2 -> true
+                else -> vectorProfile != null
+            }
+            if (useVector && vectorProfile != null) {
                 val vecs = container.embeddingRepo.ensureVectors(memoryEntries, vectorProfile)
                 val qv = container.embeddingRepo.embedQuery(lastUser, vectorProfile)
-                if (vecs.isSuccess && qv.isSuccess && qv.getOrThrow().isNotEmpty()) {
-                    container.memoryRetriever.retrieveByVectors(
-                        memoryEntries, vecs.getOrThrow(), qv.getOrThrow(), s.ragTopK
-                    ).ifEmpty { container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK) }
+                val scored = if (vecs.isSuccess && qv.isSuccess && qv.getOrThrow().isNotEmpty()) {
+                    container.memoryRetriever.retrieveByVectors(memoryEntries, vecs.getOrThrow(), qv.getOrThrow(), s.ragTopK)
+                } else emptyList()
+                if (scored.isNotEmpty()) {
+                    ragText = container.memoryRetriever.formatForPrompt(scored)
+                    _retrievalUsed.value = "向量API（${vectorProfile.name}）"
                 } else {
-                    container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
+                    // 向量失败回退本地
+                    val local = container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
+                    if (local.isNotEmpty()) ragText = container.memoryRetriever.formatForPrompt(local)
+                    _retrievalUsed.value = "本地字符（向量不可用，已回退）"
                 }
             } else {
-                container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
+                val local = container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
+                if (local.isNotEmpty()) ragText = container.memoryRetriever.formatForPrompt(local)
+                _retrievalUsed.value = if (mode == 2) "向量API（未配置，已回退本地）" else "本地字符"
             }
-            if (scored.isNotEmpty()) ragText = container.memoryRetriever.formatForPrompt(scored)
+        } else {
+            _retrievalUsed.value = "未启用"
         }
 
         val systemPrompt = container.promptBuilder.buildSystemPrompt(

@@ -73,6 +73,14 @@ data class ChatSession(
     val toolsEnabled: Boolean = false,
     /** 记忆助手专用 API 配置 id（为空用全局默认） */
     val memoryProfileId: String? = null,
+    /** 向量检索专用 API 配置 id（为空用配置分类里的向量配置） */
+    val embeddingProfileId: String? = null,
+    /** TTS 专用 API 配置 id */
+    val ttsProfileId: String? = null,
+    /** 图像生成专用 API 配置 id */
+    val imageProfileId: String? = null,
+    /** 检索方式：0=自动(有向量配置则用向量) 1=本地字符 2=向量API */
+    val retrievalMode: Int = 0,
     /** 上次记忆总结覆盖到的消息 id（增量总结起点） */
     val lastSummaryMsgId: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),

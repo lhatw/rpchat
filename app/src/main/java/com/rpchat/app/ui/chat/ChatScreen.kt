@@ -49,6 +49,7 @@ fun ChatScreen(
     val streamingText by vm.streamingText.collectAsState()
     val debugPrompt by vm.debugPrompt.collectAsState()
     val breakdown by vm.contextBreakdown.collectAsState()
+    val retrievalUsed by vm.retrievalUsed.collectAsState()
     val scope = rememberCoroutineScope()
 
     var userName by remember { mutableStateOf("用户") }
@@ -138,6 +139,11 @@ fun ChatScreen(
                         "系统${breakdown.systemTokens} · 技能${breakdown.skillListTokens} · 记忆${breakdown.memoryTokens} · RAG${breakdown.ragTokens} · 摘要${breakdown.summaryTokens} · 历史${breakdown.historyTokens} · 预留${breakdown.reserveTokens}",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.outline
+                    )
+                    Text(
+                        "语义检索：$retrievalUsed",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
             }
@@ -275,6 +281,9 @@ fun ChatScreen(
                 vm.updateSessionConfig(enabled, profileId, model, temperature, topP, maxTokens, context, memoryDoc, ragEnabled, ragTopK)
                 vm.updateContextTools(contextStrategy, tokenBudget, toolsEnabled)
                 showSessionConfig = false
+            },
+            onFunctionProfiles = { memoryId, embeddingId, ttsId, imageId, mode ->
+                vm.setFunctionProfiles(memoryId, embeddingId, ttsId, imageId, mode)
             },
             onClearMessages = {
                 vm.clearAllMessages()

@@ -90,10 +90,20 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
+/** v5 → v6：会话增加各功能专用 API 配置与检索方式 */
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sessions ADD COLUMN embedding_profile_id TEXT")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN tts_profile_id TEXT")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN image_profile_id TEXT")
+        db.execSQL("ALTER TABLE sessions ADD COLUMN retrieval_mode INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
 @Database(
     entities = [CharacterEntity::class, SessionEntity::class, MessageEntity::class, MemoryEntity::class,
         SummaryEntity::class, SkillEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -116,7 +126,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rpchat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     // 兜底：遇到无法处理的旧版本数据库时重建，避免启动崩溃（本机测试可接受）
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }

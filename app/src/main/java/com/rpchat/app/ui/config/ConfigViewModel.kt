@@ -35,6 +35,8 @@ class ConfigViewModel(private val container: AppContainer) : ViewModel() {
 
     suspend fun testConnection(profile: ApiProfile) = container.modelGateway.testConnection(profile)
 
+    suspend fun fetchModels(profile: ApiProfile) = container.modelGateway.fetchModels(profile)
+
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =

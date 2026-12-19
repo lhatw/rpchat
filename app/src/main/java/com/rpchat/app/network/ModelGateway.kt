@@ -224,6 +224,29 @@ class ModelGateway {
         }
     }
 
+    /** 拉取 OpenAI 兼容 /models 端点的模型列表 */
+    suspend fun fetchModels(profile: ApiProfile): Result<List<String>> = withIO {
+        try {
+            val url = profile.normalizedBaseUrl() + "/models"
+            val request = Request.Builder()
+                .url(url)
+                .header("Authorization", "Bearer ${profile.apiKey}")
+                .header("Content-Type", "application/json")
+                .get()
+                .build()
+            client.newCall(request).execute().use { resp ->
+                val body = resp.body?.string() ?: ""
+                if (!resp.isSuccessful) return@withIO Result.failure(Exception(parseError(resp.code, body)))
+                val parsed = gson.fromJson(body, ModelsResponse::class.java)
+                val ids = parsed?.data?.mapNotNull { it.id }?.sorted() ?: emptyList()
+                if (ids.isEmpty()) Result.failure(Exception("模型列表为空"))
+                else Result.success(ids)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /** 调用 OpenAI 兼容 /embeddings 端点，返回向量列表 */
     suspend fun embed(profile: ApiProfile, texts: List<String>): Result<List<List<Float>>> = withIO {
         try {
@@ -311,6 +334,10 @@ class ModelGateway {
         val stream: Boolean,
         val tools: List<Map<String, Any>>
     )
+
+    private class ModelsResponse(val data: List<ModelItem>? = null) {
+        class ModelItem(val id: String? = null)
+    }
 
     private class EmbeddingResponse(val data: List<EmbeddingData>? = null) {
         class EmbeddingData(val index: Int = 0, val embedding: List<Float> = emptyList())

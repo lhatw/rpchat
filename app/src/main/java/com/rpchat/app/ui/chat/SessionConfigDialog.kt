@@ -27,6 +27,7 @@ fun SessionConfigDialog(
         contextStrategy: Int, tokenBudget: Int, toolsEnabled: Boolean,
         title: String, note: String
     ) -> Unit,
+    onFunctionProfiles: (String?, String?, String?, String?, Int) -> Unit,
     onClearMessages: () -> Unit
 ) {
     val configVm: ConfigViewModel = viewModel(factory = ConfigViewModel.Factory(container))
@@ -50,6 +51,13 @@ fun SessionConfigDialog(
     var toolsEnabled by remember { mutableStateOf(session?.toolsEnabled ?: false) }
     var profileExpanded by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+
+    // 各功能专用 API 配置
+    var memoryProfileId by remember { mutableStateOf(session?.memoryProfileId) }
+    var embeddingProfileId by remember { mutableStateOf(session?.embeddingProfileId) }
+    var ttsProfileId by remember { mutableStateOf(session?.ttsProfileId) }
+    var imageProfileId by remember { mutableStateOf(session?.imageProfileId) }
+    var retrievalMode by remember { mutableIntStateOf(session?.retrievalMode ?: 0) }
 
     val selectedProfileName = profiles.firstOrNull { it.id == profileId }?.name ?: "全局默认"
 
@@ -170,6 +178,31 @@ fun SessionConfigDialog(
                 )
 
                 HorizontalDivider()
+                Text("各功能 API 配置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Text("对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                ProfileDropdown("对话 API（覆盖全局）", profiles, profileId) { profileId = it }
+                ProfileDropdown("记忆助手 API", profiles, memoryProfileId) { memoryProfileId = it }
+                ProfileDropdown("向量检索 API", profiles, embeddingProfileId) { embeddingProfileId = it }
+                ProfileDropdown("TTS API", profiles, ttsProfileId) { ttsProfileId = it }
+                ProfileDropdown("图像生成 API", profiles, imageProfileId) { imageProfileId = it }
+                val modeLabels = listOf("自动（有向量配置则用向量）", "本地字符检索", "向量 API 检索")
+                var modeExpanded by remember { mutableStateOf(false) }
+                ExposedDropdownMenuBox(expanded = modeExpanded, onExpandedChange = { modeExpanded = it }) {
+                    OutlinedTextField(
+                        value = modeLabels.getOrNull(retrievalMode) ?: modeLabels[0],
+                        onValueChange = {}, readOnly = true,
+                        label = { Text("语义检索方式") },
+                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(modeExpanded) },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    ExposedDropdownMenu(expanded = modeExpanded, onDismissRequest = { modeExpanded = false }) {
+                        modeLabels.forEachIndexed { index, label ->
+                            DropdownMenuItem(text = { Text(label) }, onClick = { retrievalMode = index; modeExpanded = false })
+                        }
+                    }
+                }
+
+                HorizontalDivider()
                 OutlinedTextField(
                     value = title, onValueChange = { title = it },
                     label = { Text("会话标题") }, singleLine = true, modifier = Modifier.fillMaxWidth()
@@ -192,8 +225,38 @@ fun SessionConfigDialog(
                     contextStrategy, tokenBudget.toIntOrNull() ?: 0, toolsEnabled,
                     title, note
                 )
+                onFunctionProfiles(memoryProfileId, embeddingProfileId, ttsProfileId, imageProfileId, retrievalMode)
             }) { Text("保存") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ProfileDropdown(
+    label: String,
+    profiles: List<com.rpchat.app.data.model.ApiProfile>,
+    selectedId: String?,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val name = profiles.firstOrNull { it.id == selectedId }?.name ?: "全局默认"
+    ExposedDropdownMenuBox(expanded = expanded, onExpandedChange = { expanded = it }) {
+        OutlinedTextField(
+            value = name, onValueChange = {}, readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded) },
+            modifier = Modifier.menuAnchor().fillMaxWidth()
+        )
+        ExposedDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuItem(text = { Text("全局默认") }, onClick = { onSelect(null); expanded = false })
+            profiles.forEach { p ->
+                DropdownMenuItem(
+                    text = { Text("${p.name}（${p.category}）") },
+                    onClick = { onSelect(p.id); expanded = false }
+                )
+            }
+        }
+    }
 }

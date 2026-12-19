@@ -115,6 +115,7 @@ fun ConfigScreen(container: AppContainer) {
 
     if (showEditor) {
         ConfigEditorDialog(
+            container = container,
             initial = editing,
             showKeyPlain = false,
             onDismiss = { showEditor = false },
@@ -190,6 +191,7 @@ private fun InfoRow(label: String, value: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ConfigEditorDialog(
+    container: AppContainer,
     initial: ApiProfile?,
     showKeyPlain: Boolean,
     onDismiss: () -> Unit,
@@ -207,6 +209,10 @@ private fun ConfigEditorDialog(
     var contextMessages by remember { mutableStateOf((initial?.contextMessages ?: 40).toString()) }
     var keyVisible by remember { mutableStateOf(showKeyPlain) }
     var error by remember { mutableStateOf<String?>(null) }
+    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
+    var modelsExpanded by remember { mutableStateOf(false) }
+    var fetchingModels by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -241,7 +247,48 @@ private fun ConfigEditorDialog(
                         }
                     }
                 )
-                Field("模型名", model) { model = it }
+                ExposedDropdownMenuBox(expanded = modelsExpanded, onExpandedChange = { modelsExpanded = it }) {
+                    OutlinedTextField(
+                        value = model, onValueChange = { model = it },
+                        label = { Text("模型名") }, singleLine = true,
+                        trailingIcon = {
+                            if (fetchedModels.isNotEmpty()) ExposedDropdownMenuDefaults.TrailingIcon(modelsExpanded)
+                        },
+                        modifier = Modifier.menuAnchor().fillMaxWidth()
+                    )
+                    if (fetchedModels.isNotEmpty()) {
+                        ExposedDropdownMenu(expanded = modelsExpanded, onDismissRequest = { modelsExpanded = false }) {
+                            fetchedModels.forEach { m ->
+                                DropdownMenuItem(text = { Text(m) }, onClick = { model = m; modelsExpanded = false })
+                            }
+                        }
+                    }
+                }
+                OutlinedButton(
+                    onClick = {
+                        fetchingModels = true
+                        error = null
+                        scope.launch {
+                            val probe = ApiProfile(
+                                id = initial?.id ?: "probe",
+                                name = name, baseUrl = baseUrl, apiKey = apiKey, model = model,
+                                category = ApiCategory.CHAT
+                            )
+                            val r = container.modelGateway.fetchModels(probe)
+                            r.fold(
+                                onSuccess = { models ->
+                                    fetchedModels = models
+                                    if (model.isBlank() && models.isNotEmpty()) model = models.first()
+                                    modelsExpanded = models.isNotEmpty()
+                                },
+                                onFailure = { error = "拉取模型失败：${it.message}" }
+                            )
+                            fetchingModels = false
+                        }
+                    },
+                    enabled = baseUrl.isNotBlank() && !fetchingModels,
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text(if (fetchingModels) "拉取中…" else "拉取模型列表") }
                 SliderField("temperature", temperature, (temperature.toFloatOrNull() ?: 0.8f), 0f..2f, 40,
                     { temperature = it.toString() }, { temperature = it })
                 SliderField("top_p", topP, (topP.toFloatOrNull() ?: 0.9f), 0f..1f, 40,

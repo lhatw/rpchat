@@ -42,6 +42,10 @@ data class SessionEntity(
     @ColumnInfo(name = "token_budget") val tokenBudget: Int = 0,
     @ColumnInfo(name = "tools_enabled") val toolsEnabled: Boolean = false,
     @ColumnInfo(name = "memory_profile_id") val memoryProfileId: String? = null,
+    @ColumnInfo(name = "embedding_profile_id") val embeddingProfileId: String? = null,
+    @ColumnInfo(name = "tts_profile_id") val ttsProfileId: String? = null,
+    @ColumnInfo(name = "image_profile_id") val imageProfileId: String? = null,
+    @ColumnInfo(name = "retrieval_mode") val retrievalMode: Int = 0,
     @ColumnInfo(name = "last_summary_msg_id") val lastSummaryMsgId: Long = 0,
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis()
