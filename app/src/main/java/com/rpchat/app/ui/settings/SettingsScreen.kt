@@ -17,6 +17,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
 import com.rpchat.app.ui.components.AvatarPicker
+import com.rpchat.app.ui.preset.PresetManager
+import com.rpchat.app.data.model.PresetScope
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -157,6 +159,11 @@ fun SettingsScreen(
                 onDeveloperChanged(it)
             }
             SwitchRow("配置中明文显示 API Key", settings.showKeyPlain) { vm.setShowKeyPlain(it) }
+
+            SectionTitle("全局预设")
+            Column(Modifier.padding(horizontal = 16.dp)) {
+                PresetManager(container, PresetScope.GLOBAL, 0L, "全局预设（酒馆格式）")
+            }
 
             SectionTitle("数据")
             SettingsItem("导出全部备份", "角色 + 会话 + 消息 + API 配置") {

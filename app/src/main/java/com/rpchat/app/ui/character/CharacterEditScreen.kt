@@ -14,6 +14,8 @@ import androidx.compose.ui.unit.dp
 import com.rpchat.app.AppContainer
 import com.rpchat.app.data.db.CharacterEntity
 import com.rpchat.app.ui.components.AvatarPicker
+import com.rpchat.app.ui.preset.PresetManager
+import com.rpchat.app.data.model.PresetScope
 import kotlinx.coroutines.launch
 
 /** 角色设定页（独立页面，非弹窗）。characterId=0 为新建 */
@@ -178,6 +180,14 @@ fun CharacterEditScreen(
                 Field("自定义后缀（高级）", suffix, "追加在 system prompt 结尾") { suffix = it }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                 Spacer(Modifier.height(24.dp))
+            }
+
+            // 角色级预设（仅已保存角色）
+            if (characterId > 0) {
+                HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    PresetManager(container, PresetScope.CHARACTER, characterId, "角色预设（酒馆格式）")
+                }
             }
         }
     }

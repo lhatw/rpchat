@@ -38,6 +38,10 @@ class ModelGateway {
             temperature = profile.temperature,
             top_p = profile.topP,
             max_tokens = profile.maxTokens,
+            top_k = profile.topK,
+            presence_penalty = profile.presencePenalty,
+            frequency_penalty = profile.frequencyPenalty,
+            repetition_penalty = profile.repetitionPenalty,
             stream = true
         )
         val json = gson.toJson(body)
@@ -192,6 +196,10 @@ class ModelGateway {
             temperature = profile.temperature,
             top_p = profile.topP,
             max_tokens = profile.maxTokens,
+            top_k = profile.topK,
+            presence_penalty = profile.presencePenalty,
+            frequency_penalty = profile.frequencyPenalty,
+            repetition_penalty = profile.repetitionPenalty,
             stream = false,
             tools = tools
         )
@@ -294,6 +302,10 @@ class ModelGateway {
         val temperature: Float,
         @SerializedName("top_p") val top_p: Float = 1f,
         @SerializedName("max_tokens") val max_tokens: Int = 2048,
+        @SerializedName("top_k") val top_k: Int? = null,
+        @SerializedName("presence_penalty") val presence_penalty: Float? = null,
+        @SerializedName("frequency_penalty") val frequency_penalty: Float? = null,
+        @SerializedName("repetition_penalty") val repetition_penalty: Float? = null,
         val stream: Boolean = true
     )
 
@@ -331,6 +343,10 @@ class ModelGateway {
         val temperature: Float,
         @SerializedName("top_p") val top_p: Float,
         @SerializedName("max_tokens") val max_tokens: Int,
+        @SerializedName("top_k") val top_k: Int? = null,
+        @SerializedName("presence_penalty") val presence_penalty: Float? = null,
+        @SerializedName("frequency_penalty") val frequency_penalty: Float? = null,
+        @SerializedName("repetition_penalty") val repetition_penalty: Float? = null,
         val stream: Boolean,
         val tools: List<Map<String, Any>>
     )

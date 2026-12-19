@@ -12,6 +12,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
 import com.rpchat.app.data.db.SessionEntity
 import com.rpchat.app.ui.config.ConfigViewModel
+import com.rpchat.app.ui.preset.PresetManager
+import com.rpchat.app.data.model.PresetScope
 
 /** 会话右上角独立设置：模型 / 推理参数 / 会话记忆文档 / RAG / 会话备注 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -51,6 +53,7 @@ fun SessionConfigDialog(
     var toolsEnabled by remember { mutableStateOf(session?.toolsEnabled ?: false) }
     var profileExpanded by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
+    var showPresets by remember { mutableStateOf(false) }
 
     // 各功能专用 API 配置
     var memoryProfileId by remember { mutableStateOf(session?.memoryProfileId) }
@@ -203,6 +206,10 @@ fun SessionConfigDialog(
                 }
 
                 HorizontalDivider()
+                TextButton(onClick = { showPresets = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text("会话预设（酒馆格式，最高优先级）")
+                }
+                HorizontalDivider()
                 OutlinedTextField(
                     value = title, onValueChange = { title = it },
                     label = { Text("会话标题") }, singleLine = true, modifier = Modifier.fillMaxWidth()
@@ -230,6 +237,19 @@ fun SessionConfigDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
     )
+
+    if (showPresets && session != null) {
+        AlertDialog(
+            onDismissRequest = { showPresets = false },
+            title = { Text("会话预设") },
+            text = {
+                Box(Modifier.heightIn(max = 460.dp)) {
+                    PresetManager(container, PresetScope.SESSION, session.id, "会话预设（酒馆格式）")
+                }
+            },
+            confirmButton = { TextButton(onClick = { showPresets = false }) { Text("完成") } }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -14,6 +14,7 @@ import com.rpchat.app.domain.TokenEstimator
 import com.rpchat.app.data.datastore.SkillRepository
 import com.rpchat.app.domain.tools.ToolRegistry
 import com.rpchat.app.data.datastore.EmbeddingRepository
+import com.rpchat.app.data.datastore.PresetRepository
 
 /** 简易手动依赖容器（不引入 Hilt，减少构建复杂度） */
 class AppContainer(context: Context) {
@@ -31,4 +32,5 @@ class AppContainer(context: Context) {
     val skillRepo = SkillRepository(appContext, database)
     val toolRegistry by lazy { ToolRegistry(this, appContext) }
     val embeddingRepo by lazy { EmbeddingRepository(appContext, apiConfigRepo, modelGateway) }
+    val presetRepo by lazy { PresetRepository(database.presetDao()) }
 }

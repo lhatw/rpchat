@@ -16,6 +16,11 @@ data class ApiProfile(
     val maxTokens: Int = 2048,
     val contextMessages: Int = 40,
     val streamEnabled: Boolean = true,
+    /** 酒馆预设可选参数：为空则不发送，交给服务端默认 */
+    val topK: Int? = null,
+    val presencePenalty: Float? = null,
+    val frequencyPenalty: Float? = null,
+    val repetitionPenalty: Float? = null,
     val createdAt: Long = System.currentTimeMillis()
 ) {
     /** 仅展示 Key 尾号，避免明文泄露 */
@@ -174,6 +179,40 @@ object ApiCategory {
 
     val ALL = listOf(CHAT, EMBEDDING, TTS, IMAGE, OTHER)
 }
+
+/** 酒馆（SillyTavern）预设：作用域 0=全局 1=角色 2=会话 */
+object PresetScope {
+    const val GLOBAL = 0
+    const val CHARACTER = 1
+    const val SESSION = 2
+}
+
+/**
+ * 推理预设（从酒馆 preset JSON 导入）。
+ * 所有参数可空：为空表示该级不覆盖，交给下一级回退。三级按 会话>角色>全局 逐项合并。
+ */
+data class Preset(
+    val id: Long = 0,
+    val name: String,
+    /** 作用域：见 PresetScope */
+    val scope: Int = PresetScope.GLOBAL,
+    /** 归属 id：角色 id 或会话 id；全局为 0 */
+    val ownerId: Long = 0,
+    val temperature: Float? = null,
+    val topP: Float? = null,
+    val topK: Int? = null,
+    val maxTokens: Int? = null,
+    val presencePenalty: Float? = null,
+    val frequencyPenalty: Float? = null,
+    val repetitionPenalty: Float? = null,
+    /** 提示词模板 / jailbreak，注入 system prompt */
+    val promptTemplate: String = "",
+    /** 是否启用（每级可有多个，启用者参与合并；同级多启用取更新的一条） */
+    val enabled: Boolean = true,
+    /** 原始 JSON，便于查看 */
+    val rawJson: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
 
 /** 应用设置 */
 data class AppSettings(

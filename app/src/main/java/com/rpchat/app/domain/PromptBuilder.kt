@@ -17,7 +17,9 @@ class PromptBuilder {
         sessionNote: String = "",
         sessionMemoryDoc: String = "",
         memoryEntries: List<MemoryEntity> = emptyList(),
-        ragText: String = ""
+        ragText: String = "",
+        /** 酒馆预设的提示词模板/jailbreak，置于最前作为基础指令 */
+        presetPrompt: String = ""
     ): String {
         val memoryDocText = buildString {
             if (character.memoryDoc.isNotBlank()) append(character.memoryDoc)
@@ -37,6 +39,10 @@ class PromptBuilder {
         )
 
         val parts = mutableListOf<String>()
+        // 酒馆预设提示词模板（最高优先级，作为基础指令）
+        if (presetPrompt.isNotBlank()) {
+            parts += replace(presetPrompt, variables)
+        }
         if (character.customPrefix.isNotBlank()) {
             parts += replace(character.customPrefix, variables)
         }

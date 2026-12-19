@@ -85,6 +85,26 @@ data class SkillEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
 )
 
+/** 酒馆预设（三级作用域：全局/角色/会话） */
+@Entity(tableName = "presets")
+data class PresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val scope: Int = 0,
+    @ColumnInfo(name = "owner_id") val ownerId: Long = 0,
+    val temperature: Float? = null,
+    @ColumnInfo(name = "top_p") val topP: Float? = null,
+    @ColumnInfo(name = "top_k") val topK: Int? = null,
+    @ColumnInfo(name = "max_tokens") val maxTokens: Int? = null,
+    @ColumnInfo(name = "presence_penalty") val presencePenalty: Float? = null,
+    @ColumnInfo(name = "frequency_penalty") val frequencyPenalty: Float? = null,
+    @ColumnInfo(name = "repetition_penalty") val repetitionPenalty: Float? = null,
+    @ColumnInfo(name = "prompt_template") val promptTemplate: String = "",
+    val enabled: Boolean = true,
+    @ColumnInfo(name = "raw_json") val rawJson: String = "",
+    @ColumnInfo(name = "created_at") val createdAt: Long = System.currentTimeMillis()
+)
+
 @Entity(tableName = "memories")
 data class MemoryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

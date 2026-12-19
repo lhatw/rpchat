@@ -199,6 +199,36 @@ interface SkillDao {
 }
 
 @Dao
+interface PresetDao {
+    @Query("SELECT * FROM presets ORDER BY created_at DESC")
+    fun getAll(): Flow<List<PresetEntity>>
+
+    @Query("SELECT * FROM presets WHERE scope = :scope AND owner_id = :ownerId ORDER BY created_at DESC")
+    fun getByOwner(scope: Int, ownerId: Long): Flow<List<PresetEntity>>
+
+    @Query("SELECT * FROM presets WHERE scope = :scope AND owner_id = :ownerId AND enabled = 1 ORDER BY created_at DESC")
+    suspend fun getEnabledByOwnerOnce(scope: Int, ownerId: Long): List<PresetEntity>
+
+    @Query("SELECT * FROM presets WHERE id = :id")
+    suspend fun getById(id: Long): PresetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(entity: PresetEntity): Long
+
+    @Update
+    suspend fun update(entity: PresetEntity)
+
+    @Delete
+    suspend fun delete(entity: PresetEntity)
+
+    @Query("DELETE FROM presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM presets")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface MemoryDao {
     /** 记忆条目：角色级(session_id=0) + 当前会话级 */
     @Query("SELECT * FROM memories WHERE character_id = :characterId AND (session_id = 0 OR session_id = :sessionId) AND enabled = 1 ORDER BY updated_at DESC")

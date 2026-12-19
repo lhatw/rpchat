@@ -92,6 +92,8 @@ fun ChatScreen(
     Scaffold(
         topBar = {
             TopAppBar(
+                // 系统已为状态栏留位，避免 TopAppBar 再叠加一次导致顶部大片空白
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 title = {
                     Column {
                         Text(if (multiSelectMode) "选择消息（${selectedIds.size}）" else (character?.name ?: "对话"))
@@ -510,7 +512,7 @@ private fun MessageBubble(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
                 .combinedClickable(
                     enabled = !streaming,
-                    onClick = { if (!isUser) onEdit() },
+                    onClick = onEdit,
                     onLongClick = onLongPress
                 )
         ) {

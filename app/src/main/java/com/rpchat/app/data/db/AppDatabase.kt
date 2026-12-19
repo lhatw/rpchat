@@ -108,10 +108,34 @@ val MIGRATION_6_7 = object : Migration(6, 7) {
     }
 }
 
+/** v7 → v8：新增酒馆预设表 */
+val MIGRATION_7_8 = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS presets (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "name TEXT NOT NULL, " +
+                "scope INTEGER NOT NULL DEFAULT 0, " +
+                "owner_id INTEGER NOT NULL DEFAULT 0, " +
+                "temperature REAL, " +
+                "top_p REAL, " +
+                "top_k INTEGER, " +
+                "max_tokens INTEGER, " +
+                "presence_penalty REAL, " +
+                "frequency_penalty REAL, " +
+                "repetition_penalty REAL, " +
+                "prompt_template TEXT NOT NULL DEFAULT '', " +
+                "enabled INTEGER NOT NULL DEFAULT 1, " +
+                "raw_json TEXT NOT NULL DEFAULT '', " +
+                "created_at INTEGER NOT NULL)"
+        )
+    }
+}
+
 @Database(
     entities = [CharacterEntity::class, SessionEntity::class, MessageEntity::class, MemoryEntity::class,
-        SummaryEntity::class, SkillEntity::class],
-    version = 7,
+        SummaryEntity::class, SkillEntity::class, PresetEntity::class],
+    version = 8,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -122,6 +146,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun summaryDao(): SummaryDao
     abstract fun skillDao(): SkillDao
+    abstract fun presetDao(): PresetDao
 
     companion object {
         @Volatile
@@ -134,7 +159,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "rpchat.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
                     // 兜底：遇到无法处理的旧版本数据库时重建，避免启动崩溃（本机测试可接受）
                     .fallbackToDestructiveMigration()
                     .build().also { instance = it }

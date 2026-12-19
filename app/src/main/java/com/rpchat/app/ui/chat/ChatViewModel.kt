@@ -228,11 +228,22 @@ class ChatViewModel(
             return
         }
         val s = session.value
-        val profile = resolveProfile(s)
+        var profile = resolveProfile(s)
         if (profile == null) {
             _error.send("请先在「配置」页添加并启用 API 配置")
             return
         }
+        // 酒馆预设：会话>角色>全局 逐字段合并，会话手动参数 > 预设 > 配置默认
+        val preset = container.presetRepo.resolve(char.id, sessionId)
+        profile = profile.copy(
+            temperature = s?.temperature ?: preset.temperature ?: profile.temperature,
+            topP = s?.topP ?: preset.topP ?: profile.topP,
+            maxTokens = s?.maxTokens ?: preset.maxTokens ?: profile.maxTokens,
+            topK = preset.topK,
+            presencePenalty = preset.presencePenalty,
+            frequencyPenalty = preset.frequencyPenalty,
+            repetitionPenalty = preset.repetitionPenalty
+        )
         val historyEntities = db.messageDao().getBySessionOnce(sessionId)
         val settings = container.settingsRepo.settings.first()
         val userName = settings.userName
@@ -282,7 +293,8 @@ class ChatViewModel(
             sessionNote = s?.note ?: "",
             sessionMemoryDoc = s?.sessionMemoryDoc ?: "",
             memoryEntries = memoryEntries,
-            ragText = ragText
+            ragText = ragText,
+            presetPrompt = preset.promptTemplate
         )
 
         // 技能清单（渐进式披露）
