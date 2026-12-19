@@ -16,6 +16,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -176,8 +177,13 @@ fun ChatScreen(
         fun scrollToBottom() {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
             if (total > 0) {
-                // 无动画定位：键盘动画期间 animate 会被打断，scrollToItem 能可靠落到最新一条
-                scope.launch { listState.scrollToItem(total - 1) }
+                scope.launch {
+                    // scrollToItem(index) 默认只把该消息的「顶部」对齐视口顶部，
+                    // 长消息的底部会超出屏幕被输入框盖住；再向下滚到底，
+                    // 让最后一条消息的「底部」紧贴输入框顶部。
+                    listState.scrollToItem(total - 1)
+                    listState.scrollBy(100_000f)
+                }
             }
         }
         LaunchedEffect(messages.size, streamingText) {
