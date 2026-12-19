@@ -551,14 +551,15 @@ class ChatViewModel(
             }
             val result = container.modelGateway.askOnce(profile, system, user)
             if (result.error != null) {
-                onResult(result.error)
+                onResult("${result.error}（节点未更新）")
                 return@launch
             }
+            val invalidMarkers = listOf("模型未返回内容", "无有效记忆", "没有需要记忆", "无新记忆", "暂无")
             val lines = result.content.lines()
                 .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-                .filter { it.length >= 2 }
+                .filter { it.length >= 2 && invalidMarkers.none { marker -> it.contains(marker) } }
             if (lines.isEmpty()) {
-                onResult("模型未返回有效记忆内容")
+                onResult("模型未返回有效记忆内容，节点未更新")
                 return@launch
             }
             val merged = lines.joinToString("\n") { "· $it" }

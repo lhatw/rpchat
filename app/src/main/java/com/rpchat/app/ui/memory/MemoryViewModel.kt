@@ -92,14 +92,15 @@ class MemoryViewModel(
         }
         val result = container.modelGateway.askOnce(profile, system, user)
         if (result.error != null) {
-            _summary.value = SummaryState.Error(result.error)
+            _summary.value = SummaryState.Error("${result.error}（节点未更新）")
             return@launch
         }
+        val invalidMarkers = listOf("模型未返回内容", "无有效记忆", "没有需要记忆", "无新记忆", "暂无")
         val lines = result.content.lines()
             .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-            .filter { it.length >= 2 }
+            .filter { it.length >= 2 && invalidMarkers.none { marker -> it.contains(marker) } }
         if (lines.isEmpty()) {
-            _summary.value = SummaryState.Error("模型未返回有效记忆内容")
+            _summary.value = SummaryState.Error("模型未返回有效记忆内容，节点未更新")
             return@launch
         }
         // 合并为单条会话记忆（sessionId = 当前会话）

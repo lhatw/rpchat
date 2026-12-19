@@ -161,7 +161,11 @@ class ModelGateway {
                     gson.fromJson(resp, NonStreamResponse::class.java)
                         ?.choices?.firstOrNull()?.message?.content
                 }.getOrNull()
-                ChatResult(content ?: "（模型未返回内容）")
+                if (content.isNullOrBlank()) {
+                    ChatResult("", "模型未返回内容")
+                } else {
+                    ChatResult(content)
+                }
             }
         } catch (e: Exception) {
             ChatResult("", "网络错误：${e.message ?: "未知"}")

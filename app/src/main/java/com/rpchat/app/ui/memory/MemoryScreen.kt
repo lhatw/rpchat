@@ -11,6 +11,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.AppContainer
@@ -219,6 +221,7 @@ private fun MemoryAskTab(
     answerState: MemoryViewModel.AnswerState,
     onAsk: () -> Unit
 ) {
+    val clipboard = LocalClipboardManager.current
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             "基于已保存的记忆文档与记忆条目回答问题。系统会自动检索相关记忆（RAG），再交给模型作答。",
@@ -239,7 +242,12 @@ private fun MemoryAskTab(
             is MemoryViewModel.AnswerState.Success -> {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
-                        Text("问：${answerState.question}", style = MaterialTheme.typography.titleSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("问：${answerState.question}", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { clipboard.setText(AnnotatedString(answerState.answer)) }) {
+                                Icon(Icons.Filled.ContentCopy, "复制回答")
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         Text(answerState.answer, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(8.dp))
