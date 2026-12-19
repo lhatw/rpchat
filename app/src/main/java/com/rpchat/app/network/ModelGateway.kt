@@ -3,6 +3,7 @@ package com.rpchat.app.network
 import com.google.gson.Gson
 import com.google.gson.annotations.SerializedName
 import com.rpchat.app.data.model.ApiProfile
+import com.rpchat.app.data.model.ApiCategory
 import com.rpchat.app.data.model.ChatMessage
 import com.rpchat.app.data.model.MessageRole
 import kotlinx.coroutines.Dispatchers
@@ -84,18 +85,26 @@ class ModelGateway {
         }
     }.flowOn(Dispatchers.IO)
 
-    /** 连接测试：发一条最小非流式请求，返回耗时或错误 */
+    /** 连接测试：按配置分类走对应端点，返回耗时或错误 */
     suspend fun testConnection(profile: ApiProfile): ChatResult =
         withIO {
-            val url = profile.normalizedBaseUrl() + "/chat/completions"
-            val body = ChatRequest(
-                model = profile.model,
-                messages = listOf(Msg("user", "ping")),
-                temperature = 0f,
-                max_tokens = 4,
-                stream = false
-            )
-            val json = gson.toJson(body)
+            val isEmbedding = profile.category == ApiCategory.EMBEDDING
+            val url = profile.normalizedBaseUrl() +
+                if (isEmbedding) "/embeddings" else "/chat/completions"
+            // 向量端点用 /embeddings 探测，对话端点用最小 chat 请求探测
+            val json = if (isEmbedding) {
+                gson.toJson(EmbeddingProbe(model = profile.model, input = listOf("ping")))
+            } else {
+                gson.toJson(
+                    ChatRequest(
+                        model = profile.model,
+                        messages = listOf(Msg("user", "ping")),
+                        temperature = 0f,
+                        max_tokens = 4,
+                        stream = false
+                    )
+                )
+            }
             val request = Request.Builder()
                 .url(url)
                 .header("Authorization", "Bearer ${profile.apiKey}")
@@ -107,7 +116,7 @@ class ModelGateway {
                 client.newCall(request).execute().use { response ->
                     val resp = response.body?.string() ?: ""
                     if (response.isSuccessful) {
-                        ChatResult("连接成功，耗时 ${System.currentTimeMillis() - start} ms")
+                        ChatResult("连接成功（${profile.category}），耗时 ${System.currentTimeMillis() - start} ms")
                     } else {
                         ChatResult("", parseError(response.code, resp))
                     }
@@ -354,6 +363,8 @@ class ModelGateway {
     private class ModelsResponse(val data: List<ModelItem>? = null) {
         class ModelItem(val id: String? = null)
     }
+
+    private data class EmbeddingProbe(val model: String, val input: List<String>)
 
     private class EmbeddingResponse(val data: List<EmbeddingData>? = null) {
         class EmbeddingData(val index: Int = 0, val embedding: List<Float> = emptyList())

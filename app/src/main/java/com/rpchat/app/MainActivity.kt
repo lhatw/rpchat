@@ -74,6 +74,14 @@ private fun AppNavigation(
     val showBottomBar = bottomScreens.any { screen ->
         currentDestination?.hierarchy?.any { it.route == screen.route } == true
     }
+    // 统一的顶层导航：所有进入底部 tab 的入口都用同一策略，避免回退栈出现重复实例
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
 
     Scaffold(
         bottomBar = {
@@ -84,13 +92,7 @@ private fun AppNavigation(
                             icon = { Icon(screen.icon, contentDescription = screen.label) },
                             label = { Text(screen.label) },
                             selected = currentDestination?.hierarchy?.any { it.route == screen.route } == true,
-                            onClick = {
-                                navController.navigate(screen.route) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            }
+                            onClick = { navigateToTab(screen.route) }
                         )
                     }
                 }
@@ -107,7 +109,7 @@ private fun AppNavigation(
                     container = container,
                     onOpenCharacter = { id -> navController.navigate("sessions/$id") },
                     onEditCharacter = { id -> navController.navigate("character/edit/$id") },
-                    onSettings = { navController.navigate(Screen.Settings.route) }
+                    onSettings = { navigateToTab(Screen.Settings.route) }
                 )
             }
             composable(

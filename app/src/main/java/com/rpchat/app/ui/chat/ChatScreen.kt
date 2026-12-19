@@ -167,7 +167,7 @@ fun ChatScreen(
                 else -> Modifier
             }
         }
-        Column(Modifier.padding(padding).fillMaxSize().then(bgModifier)) {
+        Column(Modifier.padding(padding).fillMaxSize().imePadding().then(bgModifier)) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -293,31 +293,35 @@ fun ChatScreen(
                 }
             }
 
-            HorizontalDivider()
+            HorizontalDivider(thickness = 1.dp)
             Row(
-                Modifier.fillMaxWidth().imePadding().padding(8.dp).background(MaterialTheme.colorScheme.surface),
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
                 OutlinedTextField(
                     value = input,
                     onValueChange = { input = it; commandSelected = -1 },
-                    modifier = Modifier.weight(1f).heightIn(min = 56.dp, max = 160.dp),
-                    placeholder = { Text("输入消息…（输入 / 查看指令）") },
-                    maxLines = 6,
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp),
+                    placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
+                    textStyle = MaterialTheme.typography.bodyMedium,
+                    maxLines = 5,
                     enabled = !generating
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 FilledTonalIconButton(
                     onClick = { showSummarize = true },
-                    modifier = Modifier.size(56.dp),
+                    modifier = Modifier.size(42.dp),
                     enabled = !generating
                 ) {
-                    Icon(Icons.Filled.BookmarkAdd, "记忆助手")
+                    Icon(Icons.Filled.BookmarkAdd, "记忆助手", modifier = Modifier.size(20.dp))
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(6.dp))
                 if (generating) {
-                    FilledTonalIconButton(onClick = { vm.stop() }, modifier = Modifier.size(56.dp)) {
-                        Icon(Icons.Filled.Stop, "停止生成")
+                    FilledTonalIconButton(onClick = { vm.stop() }, modifier = Modifier.size(42.dp)) {
+                        Icon(Icons.Filled.Stop, "停止生成", modifier = Modifier.size(20.dp))
                     }
                 } else {
                     FilledIconButton(
@@ -327,10 +331,10 @@ fun ChatScreen(
                                 input = ""
                             }
                         },
-                        modifier = Modifier.size(56.dp),
+                        modifier = Modifier.size(42.dp),
                         enabled = input.isNotBlank()
                     ) {
-                        Icon(Icons.Filled.Send, "发送")
+                        Icon(Icons.Filled.Send, "发送", modifier = Modifier.size(20.dp))
                     }
                 }
             }
