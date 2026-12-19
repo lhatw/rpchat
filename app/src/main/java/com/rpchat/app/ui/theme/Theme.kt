@@ -2,6 +2,7 @@ package com.rpchat.app.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -55,6 +56,10 @@ fun RPChatTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as? Activity)?.window ?: return@SideEffect
+            // 全面屏：内容绘制到状态栏/导航栏背后，由各页 Scaffold 自行消费 insets
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            window.statusBarColor = AndroidColor.TRANSPARENT
+            window.navigationBarColor = AndroidColor.TRANSPARENT
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }

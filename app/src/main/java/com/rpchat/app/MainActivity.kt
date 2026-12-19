@@ -176,7 +176,8 @@ private fun AppNavigation(
                         navController.navigate("memory/$cid/$sid/${java.net.URLEncoder.encode(name, "UTF-8")}")
                     },
                     onOpenSkills = { navController.navigate("skills") },
-                    onBranchCreated = { newId -> navController.navigate("chat/$newId") }
+                    onBranchCreated = { newId -> navController.navigate("chat/$newId") },
+                    onEditCharacter = { id -> navController.navigate("character/edit/$id") }
                 )
             }
             composable("skills") {

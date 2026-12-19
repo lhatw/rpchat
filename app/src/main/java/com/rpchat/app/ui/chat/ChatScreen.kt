@@ -49,7 +49,8 @@ fun ChatScreen(
     onBack: () -> Unit,
     onOpenMemory: (characterId: Long, sessionId: Long, characterName: String) -> Unit,
     onOpenSkills: () -> Unit,
-    onBranchCreated: (Long) -> Unit
+    onBranchCreated: (Long) -> Unit,
+    onEditCharacter: (Long) -> Unit
 ) {
     val vm: ChatViewModel = viewModel(factory = ChatViewModel.Factory(container, sessionId))
     val messages by vm.messages.collectAsState()
@@ -81,6 +82,7 @@ fun ChatScreen(
     var multiSelectMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmDeleteMessages by remember { mutableStateOf(false) }
+    var contextExpanded by remember { mutableStateOf(false) }
     var showSummarize by remember { mutableStateOf(false) }
     var summarizeReq by remember { mutableStateOf("总结刚才的对话，提取需要记住的事实") }
     var summarizeAppend by remember { mutableStateOf(false) }
@@ -119,10 +121,9 @@ fun ChatScreen(
             contentWindowInsets = WindowInsets.statusBars,
             topBar = {
             TopAppBar(
-                // 系统已为状态栏留位，避免 TopAppBar 再叠加一次导致顶部大片空白
-                windowInsets = WindowInsets(0, 0, 0, 0),
+                // 全面屏：顶栏延伸到状态栏背后，由 Scaffold 的 statusBars insets 留出文字位置
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                     actionIconContentColor = MaterialTheme.colorScheme.onSurface
@@ -169,20 +170,19 @@ fun ChatScreen(
         }
     ) { padding ->
         val listState = rememberLazyListState()
-        fun scrollToBottom() {
+        suspend fun scrollToBottom() {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
-            if (total > 0) {
-                // 用无动画定位，避免键盘动画期间被中断导致停在半路
-                scope.launch { listState.scrollToItem(total - 1) }
-            }
+            if (total > 0) listState.animateScrollToItem(total - 1)
         }
         LaunchedEffect(messages.size, streamingText) {
             scrollToBottom()
         }
-        // 键盘弹出/收起时自动滚动到底部，确保最新消息可见
+        // 键盘弹出/收起时自动滚动到底部。等键盘动画和 imePadding 布局稳定后再滚，
+        // 否则会按旧布局定位导致停在半路。
         val density = LocalDensity.current
         val imeBottom = WindowInsets.ime.getBottom(density)
         LaunchedEffect(imeBottom) {
+            kotlinx.coroutines.delay(150)
             scrollToBottom()
         }
 
@@ -191,29 +191,41 @@ fun ChatScreen(
         Column(Modifier.padding(padding).fillMaxSize()) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { contextExpanded = !contextExpanded },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             "上下文 ${breakdown.totalTokens}/${breakdown.budget} tokens（$pct%）",
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (pct > 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (pct > 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Icon(
+                            if (contextExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            "展开/折叠上下文",
+                            modifier = Modifier.size(16.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     LinearProgressIndicator(
                         progress = { (pct.coerceIn(0, 100) / 100f) },
-                        modifier = Modifier.fillMaxWidth().height(4.dp),
+                        modifier = Modifier.fillMaxWidth().height(3.dp),
                         color = if (pct > 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                     )
-                    Text(
-                        "系统${breakdown.systemTokens} · 技能${breakdown.skillListTokens} · 记忆${breakdown.memoryTokens} · RAG${breakdown.ragTokens} · 摘要${breakdown.summaryTokens} · 历史${breakdown.historyTokens} · 预留${breakdown.reserveTokens}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.outline
-                    )
-                    Text(
-                        "语义检索：$retrievalUsed",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (contextExpanded) {
+                        Text(
+                            "系统${breakdown.systemTokens} · 技能${breakdown.skillListTokens} · 记忆${breakdown.memoryTokens} · RAG${breakdown.ragTokens} · 摘要${breakdown.summaryTokens} · 历史${breakdown.historyTokens} · 预留${breakdown.reserveTokens}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline
+                        )
+                        Text(
+                            "语义检索：$retrievalUsed",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
             LazyColumn(
@@ -243,7 +255,8 @@ fun ChatScreen(
                                 userName = userName,
                                 userAvatar = userAvatar,
                                 onEdit = {},
-                                onLongPress = {}
+                                onLongPress = {},
+                                onAvatarClick = { character?.id?.let(onEditCharacter) }
                             )
                         }
                     } else {
@@ -254,7 +267,8 @@ fun ChatScreen(
                             userName = userName,
                             userAvatar = userAvatar,
                             onEdit = { editingMessage = msg },
-                            onLongPress = { longPressMessage = msg }
+                            onLongPress = { longPressMessage = msg },
+                            onAvatarClick = { character?.id?.let(onEditCharacter) }
                         )
                     }
                 }
@@ -268,7 +282,8 @@ fun ChatScreen(
                             userAvatar = userAvatar,
                             streaming = true,
                             onEdit = {},
-                            onLongPress = {}
+                            onLongPress = {},
+                            onAvatarClick = { character?.id?.let(onEditCharacter) }
                         )
                     }
                 }
@@ -314,12 +329,11 @@ fun ChatScreen(
                 }
             }
 
-            // 输入区整块用 surface 背景 + imePadding：background 写在外层，
-            // 使键盘弹起时撑出的整块区域都是输入区底色，不会露出角色背景图形成空隙。
+            // 输入区整块用半透明底色 + imePadding：既让背景图透出，又避免键盘空隙完全透明。
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface)
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f))
                     .imePadding()
             ) {
                 HorizontalDivider(thickness = 1.dp)
@@ -335,7 +349,10 @@ fun ChatScreen(
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
                         .onFocusChanged { focus ->
                             // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
-                            if (focus.isFocused) scrollToBottom()
+                            if (focus.isFocused) scope.launch {
+                                kotlinx.coroutines.delay(200)
+                                scrollToBottom()
+                            }
                         },
                     placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
                     textStyle = MaterialTheme.typography.bodyMedium,
@@ -541,7 +558,8 @@ private fun MessageBubble(
     userAvatar: String?,
     streaming: Boolean = false,
     onEdit: () -> Unit,
-    onLongPress: () -> Unit
+    onLongPress: () -> Unit,
+    onAvatarClick: () -> Unit
 ) {
     val isUser = message.role == MessageRole.USER
     val bubbleColor = if (isUser) MaterialTheme.colorScheme.primaryContainer
@@ -556,7 +574,9 @@ private fun MessageBubble(
         verticalAlignment = Alignment.Top
     ) {
         if (!isUser) {
-            Avatar(imagePath = characterAvatar, name = characterName, size = 36.dp)
+            Box(Modifier.clickable { onAvatarClick() }) {
+                Avatar(imagePath = characterAvatar, name = characterName, size = 36.dp)
+            }
             Spacer(Modifier.width(8.dp))
         }
         Column(
