@@ -10,6 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -83,7 +84,13 @@ private fun AppNavigation(
         }
     }
 
+    // 外层 Scaffold 必须透明且不预留任何系统栏 inset：
+    // 否则它会用 surface（白色）盖住状态栏/导航栏，并且把 NavHost 整体顶离状态栏、底离导航栏，
+    // 导致聊天页背景铺不到状态栏背后（状态栏发白）、键盘弹起时底部多出一段导航栏高度的空隙。
+    // 各页面自己的 Scaffold/TopAppBar 已负责状态栏，底部 Tab 栏由 NavigationBar 自己处理导航栏 inset。
     Scaffold(
+        containerColor = Color.Transparent,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
             if (showBottomBar) {
                 NavigationBar {

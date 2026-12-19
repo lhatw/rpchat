@@ -112,17 +112,19 @@ fun ChatScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    // 兜底主题底色：角色未设置背景图/背景色时窗口背景透明也不会透出桌面
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         // 底层：角色背景（铺满，含顶栏背后）
         Box(Modifier.matchParentSize().then(bgModifier))
         Scaffold(
             containerColor = Color.Transparent,
-            // 只预留顶部状态栏；底部不预留系统导航栏，让输入区背景铺到屏幕底，避免空隙露背景图
-            contentWindowInsets = WindowInsets.statusBars,
+            // 外层 Scaffold 已不预留任何系统栏/键盘 insets：这里全部自己处理，
+            // 状态栏交给 TopAppBar 的 windowInsets，底部交给输入区的 ime∪navigationBars
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
             TopAppBar(
-                // 状态栏已透明且由底层背景覆盖；顶栏不再叠加状态栏 padding，避免顶部留空变大
-                windowInsets = WindowInsets(0, 0, 0, 0),
+                // 顶栏自身含状态栏高度并涂半透明底色，背景图从状态栏背后一直透出到顶栏
+                windowInsets = WindowInsets.statusBars,
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -238,8 +240,10 @@ fun ChatScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                // bottom = 0：最后一条消息的底边直接贴住输入区顶部分割线
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 0.dp),
+                // 消息不足一屏时也贴底排列，避免消息与输入框之间出现大片空白
+                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)
             ) {
                 items(messages, key = { it.id }) { msg ->
                     if (multiSelectMode) {
@@ -336,12 +340,14 @@ fun ChatScreen(
                 }
             }
 
-            // 输入区整块用半透明底色 + imePadding：既让背景图透出，又避免键盘空隙完全透明。
+            // 输入区整块用半透明底色：背景画在整个 Column 上（含底部 inset 区域），
+            // 底部只留 max(键盘高度, 系统导航栏高度) 一个来源，输入框精确贴住键盘/导航栏，不留缝隙。
+            val bottomInset = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
             Column(
                 Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.62f))
-                    .imePadding()
+                    .windowInsetsPadding(bottomInset)
             ) {
                 HorizontalDivider(thickness = 1.dp)
                 Row(
