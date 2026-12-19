@@ -137,13 +137,20 @@ fun SettingsScreen(
             SwitchRow("启用工具调用（function calling）", settings.toolsEnabled) {
                 vm.setToolsEnabled(it)
             }
-            Text("全局 token 预算：${settings.tokenBudget}", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            Text("全局 token 预算（上限 1,000,000）", modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             Slider(
-                value = settings.tokenBudget.toFloat(),
+                value = settings.tokenBudget.toFloat().coerceIn(2000f, 1000000f),
                 onValueChange = { vm.setTokenBudget(it.toInt()) },
-                valueRange = 2000f..32000f,
-                steps = 14,
+                valueRange = 2000f..1000000f,
+                steps = 20,
                 modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            OutlinedTextField(
+                value = settings.tokenBudget.toString(),
+                onValueChange = { v -> v.toIntOrNull()?.let { vm.setTokenBudget(it.coerceIn(1000, 1000000)) } },
+                label = { Text("精确数值") },
+                singleLine = true,
+                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
             )
             SwitchRow("开发者模式（查看 Prompt）", settings.developerMode) {
                 vm.setDeveloperMode(it)

@@ -92,6 +92,9 @@ interface SessionDao {
     @Query("UPDATE sessions SET memory_profile_id = :profileId WHERE id = :id")
     suspend fun setMemoryProfile(id: Long, profileId: String?)
 
+    @Query("UPDATE sessions SET last_summary_msg_id = :msgId WHERE id = :id")
+    suspend fun setLastSummaryMsgId(id: Long, msgId: Long)
+
     @Query("DELETE FROM sessions")
     suspend fun deleteAll()
 }
@@ -106,6 +109,9 @@ interface MessageDao {
 
     @Query("SELECT * FROM messages WHERE id = :id")
     suspend fun getById(id: Long): MessageEntity?
+
+    @Query("SELECT * FROM messages WHERE session_id = :sessionId AND id > :afterId ORDER BY id ASC")
+    suspend fun getAfterOnce(sessionId: Long, afterId: Long): List<MessageEntity>
 
     @Query("SELECT * FROM messages ORDER BY id ASC")
     suspend fun getAllOnce(): List<MessageEntity>

@@ -453,6 +453,63 @@ class ChatViewModel(
         onCreated(newId)
     }
 
+    /** 记忆助手（聊天页入口）：增量总结并写入单条会话记忆 */
+    fun summarizeInChat(requirement: String, appendToDoc: Boolean, onResult: (String) -> Unit) {
+        if (requirement.isBlank()) return
+        viewModelScope.launch {
+            val s = session.value ?: return@launch
+            val allState = container.apiConfigRepo.state.first()
+            val profile = s.memoryProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+                ?: allState.activeProfile
+            if (profile == null) {
+                onResult("请先在「配置」页添加并启用 API 配置")
+                return@launch
+            }
+            val newMessages = db.messageDao().getAfterOnce(sessionId, s.lastSummaryMsgId)
+                .filter { it.role != MessageRole.SYSTEM }
+            if (newMessages.isEmpty()) {
+                onResult("自上次总结以来没有新消息")
+                return@launch
+            }
+            val char = character.value
+            val existing = db.memoryDao().getForChatOnce(char?.id ?: 0L, sessionId)
+                .joinToString("\n") { "- ${it.content}" }
+            val system = "你是记忆整理助手。根据用户要求，从对话中提炼需长期记住的事实。每行一条，不要编号和解释，只输出确实提及的内容。"
+            val user = buildString {
+                appendLine("【要求】\n$requirement")
+                appendLine("\n【本次待总结的新对话】\n" + newMessages.joinToString("\n") { "${it.role}: ${it.content.take(300)}" })
+                appendLine("\n【已有记忆（避免重复）】\n$existing")
+            }
+            val result = container.modelGateway.askOnce(profile, system, user)
+            if (result.error != null) {
+                onResult(result.error)
+                return@launch
+            }
+            val lines = result.content.lines()
+                .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+                .filter { it.length >= 2 }
+            if (lines.isEmpty()) {
+                onResult("模型未返回有效记忆内容")
+                return@launch
+            }
+            val merged = lines.joinToString("\n") { "· $it" }
+            db.memoryDao().insert(
+                com.rpchat.app.data.db.MemoryEntity(
+                    characterId = char?.id ?: 0L,
+                    sessionId = sessionId,
+                    content = merged,
+                    category = "助手总结"
+                )
+            )
+            db.sessionDao().setLastSummaryMsgId(sessionId, newMessages.last().id)
+            if (appendToDoc && char != null) {
+                val updated = char.memoryDoc.trim() + "\n\n【助手总结】\n$merged"
+                db.characterDao().update(char.copy(memoryDoc = updated, updatedAt = System.currentTimeMillis()))
+            }
+            onResult("已生成 ${lines.size} 条记忆并保存到会话记忆")
+        }
+    }
+
     private suspend fun touchSession() {
         db.sessionDao().getById(sessionId)?.let {
             db.sessionDao().update(it.copy(updatedAt = System.currentTimeMillis()))

@@ -73,6 +73,8 @@ data class ChatSession(
     val toolsEnabled: Boolean = false,
     /** 记忆助手专用 API 配置 id（为空用全局默认） */
     val memoryProfileId: String? = null,
+    /** 上次记忆总结覆盖到的消息 id（增量总结起点） */
+    val lastSummaryMsgId: Long = 0,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

@@ -69,20 +69,26 @@ class MemoryViewModel(
             return@launch
         }
         val char = db.characterDao().getById(characterId)
-        val messages = db.messageDao().getBySessionOnce(sessionId)
+        val session = db.sessionDao().getById(sessionId)
+        val lastId = session?.lastSummaryMsgId ?: 0L
+        // 增量范围：上次总结节点之后的消息
+        val newMessages = db.messageDao().getAfterOnce(sessionId, lastId)
             .filter { it.role != MessageRole.SYSTEM }
-            .takeLast(80)
-            .joinToString("\n") { "${it.role}: ${it.content.take(300)}" }
+        if (newMessages.isEmpty()) {
+            _summary.value = SummaryState.Error("自上次总结以来没有新消息")
+            return@launch
+        }
+        val messages = newMessages.joinToString("\n") { "${it.role}: ${it.content.take(300)}" }
         val existingMemories = memoryDao.getForChatOnce(characterId, sessionId)
             .joinToString("\n") { "- ${it.content}" }
         val system = buildString {
-            appendLine("你是记忆整理助手。根据用户要求，从对话与现有记忆中提炼需要长期记住的事实。")
+            appendLine("你是记忆整理助手。根据用户要求，从对话中提炼需要长期记住的事实。")
             appendLine("输出格式：每行一条记忆，不要编号、不要多余解释。只输出确实发生/明确提及的内容，不要编造。")
         }
         val user = buildString {
             appendLine("【用户要求】\n$requirement")
-            appendLine("\n【对话记录】\n$messages")
-            appendLine("\n【现有记忆】\n$existingMemories")
+            appendLine("\n【本次待总结的新对话】\n$messages")
+            appendLine("\n【已有记忆（避免重复）】\n$existingMemories")
         }
         val result = container.modelGateway.askOnce(profile, system, user)
         if (result.error != null) {
@@ -92,15 +98,26 @@ class MemoryViewModel(
         val lines = result.content.lines()
             .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
             .filter { it.length >= 2 }
-        // 写入记忆条目
-        lines.forEach { line ->
-            memoryDao.insert(
-                MemoryEntity(characterId = characterId, sessionId = 0L, content = line, category = "助手总结")
-            )
+        if (lines.isEmpty()) {
+            _summary.value = SummaryState.Error("模型未返回有效记忆内容")
+            return@launch
         }
-        // 追加到角色记忆文档
-        if (appendToDoc && char != null && lines.isNotEmpty()) {
-            val updated = char.memoryDoc.trim() + "\n\n【助手总结 ${System.currentTimeMillis()}】\n" + lines.joinToString("\n")
+        // 合并为单条会话记忆（sessionId = 当前会话）
+        val merged = lines.joinToString("\n") { "· $it" }
+        memoryDao.insert(
+            MemoryEntity(
+                characterId = characterId,
+                sessionId = sessionId,
+                content = merged,
+                category = "助手总结 · ${java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())}"
+            )
+        )
+        // 更新总结节点到本批最后一条消息 id
+        val newLastId = newMessages.last().id
+        db.sessionDao().setLastSummaryMsgId(sessionId, newLastId)
+        // 追加到角色记忆文档（可选）
+        if (appendToDoc && char != null) {
+            val updated = char.memoryDoc.trim() + "\n\n【助手总结 ${System.currentTimeMillis()}】\n$merged"
             db.characterDao().update(char.copy(memoryDoc = updated, updatedAt = System.currentTimeMillis()))
         }
         _summary.value = SummaryState.Success(lines)

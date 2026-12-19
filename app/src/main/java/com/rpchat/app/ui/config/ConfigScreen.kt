@@ -19,6 +19,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.rpchat.app.data.model.ApiCategory
 import com.rpchat.app.data.model.ApiProfile
 import com.rpchat.app.AppContainer
+import com.rpchat.app.ui.components.SliderField
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -241,14 +242,14 @@ private fun ConfigEditorDialog(
                     }
                 )
                 Field("模型名", model) { model = it }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { Field("temperature", temperature) { temperature = it } }
-                    Box(Modifier.weight(1f)) { Field("top_p", topP) { topP = it } }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) { Field("max_tokens", maxTokens, KeyboardType.Number) { maxTokens = it } }
-                    Box(Modifier.weight(1f)) { Field("上下文条数", contextMessages, KeyboardType.Number) { contextMessages = it } }
-                }
+                SliderField("temperature", temperature, (temperature.toFloatOrNull() ?: 0.8f), 0f..2f, 40,
+                    { temperature = it.toString() }, { temperature = it })
+                SliderField("top_p", topP, (topP.toFloatOrNull() ?: 0.9f), 0f..1f, 40,
+                    { topP = it.toString() }, { topP = it })
+                SliderField("max_tokens", maxTokens, (maxTokens.toIntOrNull() ?: 2048).toFloat(), 128f..32768f, 40,
+                    { maxTokens = it.toInt().toString() }, { maxTokens = it })
+                SliderField("上下文条数", contextMessages, (contextMessages.toIntOrNull() ?: 40).toFloat(), 4f..200f, 49,
+                    { contextMessages = it.toInt().toString() }, { contextMessages = it })
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
             }
         },

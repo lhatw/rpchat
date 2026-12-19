@@ -6,6 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -26,7 +30,7 @@ import com.rpchat.app.ui.components.Avatar
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ChatScreen(
     container: AppContainer,
@@ -62,6 +66,10 @@ fun ChatScreen(
     var showDebug by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<MessageEntity?>(null) }
     var longPressMessage by remember { mutableStateOf<MessageEntity?>(null) }
+    var showSummarize by remember { mutableStateOf(false) }
+    var summarizeReq by remember { mutableStateOf("总结刚才的对话，提取需要记住的事实") }
+    var summarizeAppend by remember { mutableStateOf(false) }
+    var summarizeResult by remember { mutableStateOf<String?>(null) }
 
     var errorText by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -99,6 +107,13 @@ fun ChatScreen(
     ) { padding ->
         val listState = rememberLazyListState()
         LaunchedEffect(messages.size, streamingText) {
+            val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
+            if (total > 0) listState.animateScrollToItem(total - 1)
+        }
+        // 键盘弹出/收起时自动滚动到底部，避免最新消息被遮挡
+        val density = LocalDensity.current
+        val imeBottom = WindowInsets.ime.getBottom(density)
+        LaunchedEffect(imeBottom) {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
             if (total > 0) listState.animateScrollToItem(total - 1)
         }
@@ -213,6 +228,14 @@ fun ChatScreen(
                     enabled = !generating
                 )
                 Spacer(Modifier.width(8.dp))
+                FilledTonalIconButton(
+                    onClick = { showSummarize = true },
+                    modifier = Modifier.size(56.dp),
+                    enabled = !generating
+                ) {
+                    Icon(Icons.Filled.BookmarkAdd, "记忆助手")
+                }
+                Spacer(Modifier.width(8.dp))
                 if (generating) {
                     FilledTonalIconButton(onClick = { vm.stop() }, modifier = Modifier.size(56.dp)) {
                         Icon(Icons.Filled.Stop, "停止生成")
@@ -322,6 +345,40 @@ fun ChatScreen(
                 }) { Text("删除此条", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { longPressMessage = null }) { Text("取消") } }
+        )
+    }
+
+    if (showSummarize) {
+        AlertDialog(
+            onDismissRequest = { showSummarize = false },
+            title = { Text("记忆助手 · 增量总结") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "只总结上次节点之后的新消息，结果合并为一条会话记忆，并自动标记新节点。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = summarizeReq, onValueChange = { summarizeReq = it },
+                        label = { Text("总结要求") },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp), maxLines = 5
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("同时追加到角色记忆文档", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Switch(checked = summarizeAppend, onCheckedChange = { summarizeAppend = it })
+                    }
+                    summarizeResult?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    vm.summarizeInChat(summarizeReq, summarizeAppend) { result ->
+                        summarizeResult = result
+                    }
+                }) { Text("开始总结") }
+            },
+            dismissButton = { TextButton(onClick = { showSummarize = false }) { Text("关闭") } }
         )
     }
 }

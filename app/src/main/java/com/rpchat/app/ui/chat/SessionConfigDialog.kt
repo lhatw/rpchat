@@ -98,22 +98,14 @@ fun SessionConfigDialog(
                     value = model, onValueChange = { model = it },
                     label = { Text("模型名（留空用配置的模型）") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        OutlinedTextField(value = temperature, onValueChange = { temperature = it }, label = { Text("temperature") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                    Box(Modifier.weight(1f)) {
-                        OutlinedTextField(value = topP, onValueChange = { topP = it }, label = { Text("top_p") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.weight(1f)) {
-                        OutlinedTextField(value = maxTokens, onValueChange = { maxTokens = it }, label = { Text("max_tokens") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                    Box(Modifier.weight(1f)) {
-                        OutlinedTextField(value = context, onValueChange = { context = it }, label = { Text("上下文条数") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    }
-                }
+                com.rpchat.app.ui.components.SliderField("temperature（留空用全局）", temperature, (temperature.toFloatOrNull() ?: 0.8f), 0f..2f, 40,
+                    { temperature = it.toString() }, { temperature = it })
+                com.rpchat.app.ui.components.SliderField("top_p（留空用全局）", topP, (topP.toFloatOrNull() ?: 0.9f), 0f..1f, 40,
+                    { topP = it.toString() }, { topP = it })
+                com.rpchat.app.ui.components.SliderField("max_tokens（留空用全局）", maxTokens, (maxTokens.toIntOrNull() ?: 2048).toFloat(), 128f..32768f, 40,
+                    { maxTokens = it.toInt().toString() }, { maxTokens = it })
+                com.rpchat.app.ui.components.SliderField("上下文条数（留空用全局）", context, (context.toIntOrNull() ?: 40).toFloat(), 4f..200f, 49,
+                    { context = it.toInt().toString() }, { context = it })
 
                 HorizontalDivider()
                 Text("记忆", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
