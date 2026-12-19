@@ -30,8 +30,7 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
     val state by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
 
-    var testing by remember { mutableStateOf(false) }
-    var testResult by remember { mutableStateOf<String?>(null) }
+    // 测试反馈改为各卡片内显示（见 ConfigCard），避免全局 Snackbar 被列表遮挡
 
     // 按分类分组（保留 ApiCategory.ALL 顺序，未知分类归到"其他"）
     val grouped = remember(state.profiles) {
@@ -87,25 +86,16 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
                                 onEdit = { onEditProfile(profile.id) },
                                 onDuplicate = { vm.duplicateProfile(profile.id) },
                                 onDelete = { vm.deleteProfile(profile.id) },
-                                onTest = {
-                                    testing = true
-                                    testResult = null
+                                onTest = { onResult ->
                                     scope.launch {
                                         val r = vm.testConnection(profile)
-                                        testResult = r.error ?: r.content
-                                        testing = false
+                                        onResult(r.error ?: r.content, r.error == null)
                                     }
                                 }
                             )
                         }
                     }
                 }
-            }
-            if (testing) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-            }
-            testResult?.let { msg ->
-                Snackbar(modifier = Modifier.padding(8.dp)) { Text(msg) }
             }
         }
     }
@@ -120,9 +110,11 @@ private fun ConfigCard(
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onDelete: () -> Unit,
-    onTest: () -> Unit
+    onTest: (onResult: (String, Boolean) -> Unit) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var testResult by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
     Card(
         modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
         colors = CardDefaults.cardColors(
@@ -154,10 +146,29 @@ private fun ConfigCard(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (!isActive) Button(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("设为默认") }
-                    OutlinedButton(onClick = onTest, modifier = Modifier.weight(1f)) { Text("测试连接") }
+                    OutlinedButton(
+                        onClick = {
+                            testing = true
+                            testResult = null
+                            onTest { msg, ok -> testResult = msg to ok; testing = false }
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = !testing
+                    ) { Text(if (testing) "测试中…" else "测试连接") }
                     IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "编辑") }
                     IconButton(onClick = onDuplicate) { Icon(Icons.Filled.ContentCopy, "复制") }
                     IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "删除") }
+                }
+                if (testing) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp))
+                }
+                testResult?.let { (msg, ok) ->
+                    Text(
+                        msg,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
                 }
             }
         }

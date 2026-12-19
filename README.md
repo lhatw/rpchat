@@ -2,7 +2,7 @@
 
 纯本地、纯 BYOK、提示词模板驱动的 Android 角色扮演聊天 App。仅本机测试使用。
 
-当前版本：**v0.10.1（versionCode 11）**。版本号按语义化原则迭代：功能迭代升次版本（0.x.0）并递增 versionCode，修复补丁升修订号（0.x.y），破坏性变更升主版本。
+当前版本：**v0.10.2（versionCode 12）**。版本号按语义化原则迭代：功能迭代升次版本（0.x.0）并递增 versionCode，修复补丁升修订号（0.x.y），破坏性变更升主版本。
 
 ## 功能
 
@@ -82,4 +82,5 @@ adb exec-out run-as com.rpchat.app cat files/crash.log
 - 头像图片复制到 `filesDir/avatars`，不写入系统相册；头像路径随备份保存
 - 应用走 OpenAI Chat Completions 兼容协议，任意兼容端点均可用
 - 已启用 `usesCleartextTraffic`，允许连接本机/局域网 HTTP 服务（如 LM Studio）
-- 数据库已升级到 v4，含 v1→v2→v3→v4 迁移链（旧数据不丢）
+- 数据库已升级到 v8，含 v1→…→v8 迁移链（旧数据不丢）
+- API Key 混淆存储；若从早期版本升级后 Key 显示异常/请求 401，进入编辑页重新粘贴一次正确 Key 保存即可（旧数据为历史二次编码污染，无法自动还原）

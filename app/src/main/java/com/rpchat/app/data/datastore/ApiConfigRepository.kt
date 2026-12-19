@@ -79,11 +79,16 @@ class ApiConfigRepository(private val context: Context) {
         return copy
     }
 
+    /**
+     * 读取并解码为明文 Key。注意：存储态是混淆的，任何增删改都必须先解码再回写，
+     * 否则会二次编码导致 Key 变成乱码、请求 401。
+     */
     private suspend fun currentDecoded(): List<ApiProfile> =
         context.apiDataStore.data.map { prefs ->
             val json = prefs[keyProfiles] ?: "[]"
             val type = object : TypeToken<List<ApiProfile>>() {}.type
-            runCatching { gson.fromJson<List<ApiProfile>>(json, type) }.getOrDefault(emptyList())
+            val raw: List<ApiProfile> = runCatching { gson.fromJson<List<ApiProfile>>(json, type) }.getOrDefault(emptyList())
+            raw.map { it.copy(apiKey = KeyObfuscator.decode(it.apiKey)) }
         }.first()
 
     private suspend fun persist(profiles: List<ApiProfile>) {
