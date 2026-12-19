@@ -139,14 +139,17 @@ fun ChatScreen(
         }
     ) { padding ->
         val listState = rememberLazyListState()
-        suspend fun scrollToBottom() {
+        fun scrollToBottom() {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
-            if (total > 0) listState.animateScrollToItem(total - 1)
+            if (total > 0) {
+                // 用无动画定位，避免键盘动画期间被中断导致停在半路
+                scope.launch { listState.scrollToItem(total - 1) }
+            }
         }
         LaunchedEffect(messages.size, streamingText) {
             scrollToBottom()
         }
-        // 键盘弹出/收起时自动滚动到底部，避免最新消息被遮挡
+        // 键盘弹出/收起时自动滚动到底部，确保最新消息可见
         val density = LocalDensity.current
         val imeBottom = WindowInsets.ime.getBottom(density)
         LaunchedEffect(imeBottom) {
@@ -170,9 +173,9 @@ fun ChatScreen(
                 else -> Modifier
             }
         }
-        // 说明：Manifest 已用 adjustResize，窗口会自行收缩到键盘上方；
-        // 若再加 imePadding 会二次扣除键盘高度，导致输入区上方出现大片空隙。
-        Column(Modifier.padding(padding).fillMaxSize().then(bgModifier)) {
+        // 角色背景只画在消息列表区，不覆盖输入区周围——
+        // 这样键盘顶起输入区时，其下方露出的是与输入区一致的底色，不会出现背景图空隙。
+        Column(Modifier.padding(padding).fillMaxSize()) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -202,7 +205,7 @@ fun ChatScreen(
             }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                modifier = Modifier.weight(1f).fillMaxWidth().then(bgModifier),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -315,12 +318,8 @@ fun ChatScreen(
                     onValueChange = { input = it; commandSelected = -1 },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
                         .onFocusChanged { focus ->
-                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字。
-                            // 延迟等键盘动画结束后再滚，避免被布局变化打断。
-                            if (focus.isFocused) scope.launch {
-                                kotlinx.coroutines.delay(280)
-                                scrollToBottom()
-                            }
+                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
+                            if (focus.isFocused) scrollToBottom()
                         },
                     placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
                     textStyle = MaterialTheme.typography.bodyMedium,

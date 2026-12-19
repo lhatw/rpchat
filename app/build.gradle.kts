@@ -13,8 +13,8 @@ android {
         applicationId = "com.rpchat.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.10.3"
+        versionCode = 14
+        versionName = "0.10.4"
         vectorDrawables { useSupportLibrary = true }
     }
 
