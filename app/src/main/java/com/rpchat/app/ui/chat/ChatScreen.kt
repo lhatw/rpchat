@@ -121,7 +121,8 @@ fun ChatScreen(
             contentWindowInsets = WindowInsets.statusBars,
             topBar = {
             TopAppBar(
-                // 全面屏：顶栏延伸到状态栏背后，由 Scaffold 的 statusBars insets 留出文字位置
+                // 状态栏已透明且由底层背景覆盖；顶栏不再叠加状态栏 padding，避免顶部留空变大
+                windowInsets = WindowInsets(0, 0, 0, 0),
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
                     titleContentColor = MaterialTheme.colorScheme.onSurface,
@@ -170,9 +171,12 @@ fun ChatScreen(
         }
     ) { padding ->
         val listState = rememberLazyListState()
-        suspend fun scrollToBottom() {
+        fun scrollToBottom() {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
-            if (total > 0) listState.animateScrollToItem(total - 1)
+            if (total > 0) {
+                // 无动画定位：键盘动画期间 animate 会被打断，scrollToItem 能可靠落到最新一条
+                scope.launch { listState.scrollToItem(total - 1) }
+            }
         }
         LaunchedEffect(messages.size, streamingText) {
             scrollToBottom()
@@ -182,7 +186,10 @@ fun ChatScreen(
         val density = LocalDensity.current
         val imeBottom = WindowInsets.ime.getBottom(density)
         LaunchedEffect(imeBottom) {
-            kotlinx.coroutines.delay(150)
+            // 键盘动画期间布局会多次变化，滚动两次确保最终贴到最新一条
+            kotlinx.coroutines.delay(120)
+            scrollToBottom()
+            kotlinx.coroutines.delay(250)
             scrollToBottom()
         }
 
@@ -231,7 +238,7 @@ fun ChatScreen(
             LazyColumn(
                 state = listState,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 2.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(messages, key = { it.id }) { msg ->

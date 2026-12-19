@@ -2,6 +2,7 @@ package com.rpchat.app.ui.theme
 
 import android.app.Activity
 import android.os.Build
+import android.graphics.drawable.ColorDrawable
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -58,8 +59,14 @@ fun RPChatTheme(
             val window = (view.context as? Activity)?.window ?: return@SideEffect
             // 全面屏：内容绘制到状态栏/导航栏背后，由各页 Scaffold 自行消费 insets
             WindowCompat.setDecorFitsSystemWindows(window, false)
+            // 窗口背景透明 + 状态栏/导航栏透明，否则状态栏区域会露出白色窗口底
+            window.setBackgroundDrawable(ColorDrawable(AndroidColor.TRANSPARENT))
             window.statusBarColor = AndroidColor.TRANSPARENT
             window.navigationBarColor = AndroidColor.TRANSPARENT
+            // 强制关闭系统给状态栏/导航栏加的对比度遮罩（否则会变灰/白）
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.isNavigationBarContrastEnforced = false
+            }
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
