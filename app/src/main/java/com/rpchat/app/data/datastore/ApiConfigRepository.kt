@@ -60,7 +60,11 @@ class ApiConfigRepository(private val context: Context) {
         val current = currentDecoded().filterNot { it.id == id }.toMutableList()
         persist(current)
         context.apiDataStore.edit { prefs ->
-            if (prefs[keyActive] == id) prefs.remove(keyActive)
+            if (prefs[keyActive] == id) {
+                // 删除当前默认配置后自动切换到剩余的第一套，避免悬空引用
+                val next = current.firstOrNull()?.id
+                if (next != null) prefs[keyActive] = next else prefs.remove(keyActive)
+            }
         }
     }
 

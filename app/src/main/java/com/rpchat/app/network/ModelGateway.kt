@@ -1,12 +1,16 @@
 package com.rpchat.app.network
 
 import com.google.gson.Gson
+import com.google.gson.JsonParser
 import com.google.gson.annotations.SerializedName
 import com.rpchat.app.data.model.ApiProfile
 import com.rpchat.app.data.model.ApiCategory
 import com.rpchat.app.data.model.ChatMessage
 import com.rpchat.app.data.model.MessageRole
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -53,35 +57,79 @@ class ModelGateway {
             .post(json.toRequestBody("application/json".toMediaType()))
             .build()
 
+        val call = client.newCall(request)
+        var gotAny = false
+        var gotError = false
+        fun errText(raw: String): String? = runCatching {
+            val o = JsonParser.parseString(raw).asJsonObject.get("error") ?: return@runCatching null
+            if (o.isJsonObject) o.asJsonObject.get("message")?.asString else o.asString
+        }.getOrNull()
         try {
-            client.newCall(request).execute().use { response ->
+            call.execute().use { response ->
                 if (!response.isSuccessful) {
                     val err = response.body?.string() ?: ""
+                    gotError = true
                     emit(ChatResult("", parseError(response.code, err)))
                     return@use
                 }
                 val source = response.body?.source() ?: run {
+                    gotError = true
                     emit(ChatResult("", "空响应体"))
                     return@use
                 }
                 while (!source.exhausted()) {
+                    // 协程取消（用户点击停止）时立即退出，并触发下方 call.cancel()
+                    currentCoroutineContext().ensureActive()
                     val line = source.readUtf8Line() ?: continue
+                    val trimmed = line.trim()
+                    // 兼容：部分服务忽略 stream=true 直接返回完整 JSON 或 200 返回 JSON 错误
+                    if (trimmed.startsWith("{") && !trimmed.startsWith("data:")) {
+                        val emsg = errText(trimmed)
+                        if (!emsg.isNullOrBlank()) {
+                            gotError = true
+                            emit(ChatResult("", "模型返回错误：$emsg"))
+                            return@use
+                        }
+                        val full = runCatching {
+                            gson.fromJson(trimmed, NonStreamResponse::class.java)
+                                ?.choices?.firstOrNull()?.message?.content
+                        }.getOrNull()
+                        if (!full.isNullOrBlank()) {
+                            gotAny = true
+                            emit(ChatResult(full))
+                        }
+                        continue
+                    }
                     if (!line.startsWith("data:")) continue
                     val data = line.removePrefix("data:").trim()
                     if (data.isEmpty() || data == "[DONE]") continue
                     if (data.startsWith("{")) {
+                        val emsg = errText(data)
+                        if (!emsg.isNullOrBlank()) {
+                            gotError = true
+                            emit(ChatResult("", "模型返回错误：$emsg"))
+                            return@use
+                        }
                         val chunk = runCatching {
                             gson.fromJson(data, ChatChunk::class.java)
                         }.getOrNull()
                         val delta = chunk?.choices?.firstOrNull()?.delta?.content
                         if (!delta.isNullOrEmpty()) {
+                            gotAny = true
                             emit(ChatResult(delta))
                         }
                     }
                 }
             }
+            if (!gotAny && !gotError) {
+                emit(ChatResult("", "模型未返回内容"))
+            }
+        } catch (e: CancellationException) {
+            // 真正取消底层 HTTP 请求，避免后台继续生成计费
+            runCatching { call.cancel() }
+            throw e
         } catch (e: Exception) {
-            emit(ChatResult("", "网络错误：${e.message ?: "未知"}"))
+            if (!gotError) emit(ChatResult("", "网络错误：${e.message ?: "未知"}"))
         }
     }.flowOn(Dispatchers.IO)
 

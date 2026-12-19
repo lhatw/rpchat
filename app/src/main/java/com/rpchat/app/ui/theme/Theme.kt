@@ -11,10 +11,13 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 
 private val LightColors = lightColorScheme(
@@ -35,10 +38,11 @@ private val DarkColors = darkColorScheme(
     surface = Color(0xFF1C1B1F)
 )
 
-/** themeMode: 0 跟随系统 1 浅色 2 深色 */
+/** themeMode: 0 跟随系统 1 浅色 2 深色；fontSize 为基准 16sp 时的字体缩放设置 */
 @Composable
 fun RPChatTheme(
     themeMode: Int = 0,
+    fontSize: Int = 16,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -70,5 +74,13 @@ fun RPChatTheme(
             WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTheme
         }
     }
-    MaterialTheme(colorScheme = colorScheme, content = content)
+    // 字体大小设置：在系统字体缩放基础上按 fontSize/16 缩放所有 sp 文本
+    val baseDensity = LocalDensity.current
+    val density = Density(
+        density = baseDensity.density,
+        fontScale = baseDensity.fontScale * (fontSize.coerceIn(10, 30) / 16f)
+    )
+    CompositionLocalProvider(LocalDensity provides density) {
+        MaterialTheme(colorScheme = colorScheme, content = content)
+    }
 }

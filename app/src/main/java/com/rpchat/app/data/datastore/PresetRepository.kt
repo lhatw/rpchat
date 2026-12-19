@@ -43,31 +43,64 @@ class PresetRepository(private val dao: PresetDao) {
     suspend fun delete(entity: PresetEntity) = dao.delete(entity)
 
     /**
-     * 解析酒馆 preset JSON。宽松映射，缺字段为 null；长度/名称兼容多种键名。
+     * 解析酒馆 preset JSON。兼容两类常见格式：
+     * 1) 采样参数在顶层的扁平格式（temperature/top_p/max_tokens…，也兼容 temp、openai_max_tokens 等别名）
+     * 2) SillyTavern Chat Completion 预设：prompts[] 数组里的 main / jailbreak 条目作为提示词模板
      */
     fun parse(json: String, fallbackName: String = "酒馆预设"): Result<Preset> = runCatching {
-        val obj = JsonParser.parseString(json).asJsonObject
-        fun f(key: String): Float? = runCatching {
-            if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asFloat else null
-        }.getOrNull()
-        fun i(key: String): Int? = runCatching {
-            if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asInt else null
-        }.getOrNull()
-        fun s(key: String): String? = runCatching {
-            if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asString else null
-        }.getOrNull()
+        val parsedEl = JsonParser.parseString(json)
+        require(parsedEl.isJsonObject) { "不是 JSON 对象" }
+        val obj = parsedEl.asJsonObject
+        fun f(vararg keys: String): Float? = keys.firstNotNullOfOrNull { key ->
+            runCatching {
+                if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asFloat else null
+            }.getOrNull()
+        }
+        fun i(vararg keys: String): Int? = keys.firstNotNullOfOrNull { key ->
+            runCatching {
+                if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asInt else null
+            }.getOrNull()
+        }
+        fun s(vararg keys: String): String? = keys.firstNotNullOfOrNull { key ->
+            runCatching {
+                if (obj.has(key) && !obj.get(key).isJsonNull) obj.get(key).asString else null
+            }.getOrNull()
+        }
 
         val name = s("name")?.takeIf { it.isNotBlank() } ?: fallbackName
-        // 提示词模板：优先 prompt，兼容 jailbreak / system_prompt
-        val prompt = listOf("prompt", "jailbreak", "system_prompt")
-            .firstNotNullOfOrNull { s(it)?.takeIf { v -> v.isNotBlank() } } ?: ""
 
-        Preset(
+        // 提示词模板：优先 prompts[] 里的 main + jailbreak，再回退顶层 prompt / jailbreak / system_prompt
+        val arrayPrompt = runCatching {
+            val arr = obj.getAsJsonArray("prompts") ?: return@runCatching ""
+            val wanted = setOf("main", "jailbreak")
+            buildString {
+                arr.forEach { el ->
+                    if (!el.isJsonObject) return@forEach
+                    val o = el.asJsonObject
+                    val ident = runCatching { o.get("identifier")?.asString ?: "" }.getOrDefault("")
+                    val enabled = runCatching {
+                        if (o.has("enabled") && !o.get("enabled").isJsonNull) o.get("enabled").asBoolean else true
+                    }.getOrDefault(true)
+                    val content = runCatching {
+                        if (o.has("content") && !o.get("content").isJsonNull) o.get("content").asString else ""
+                    }.getOrDefault("")
+                    if (ident.lowercase() in wanted && enabled && content.isNotBlank()) {
+                        if (isNotEmpty()) append("\n\n")
+                        append(content)
+                    }
+                }
+            }.trim()
+        }.getOrDefault("")
+        val topPrompt = listOf("prompt", "jailbreak", "system_prompt")
+            .firstNotNullOfOrNull { s(it)?.takeIf { v -> v.isNotBlank() } } ?: ""
+        val prompt = arrayPrompt.ifBlank { topPrompt }
+
+        val preset = Preset(
             name = name,
-            temperature = f("temperature"),
+            temperature = f("temperature", "temp"),
             topP = f("top_p"),
             topK = i("top_k"),
-            maxTokens = i("max_tokens") ?: i("max_length") ?: i("max_new_tokens"),
+            maxTokens = i("max_tokens", "openai_max_tokens", "max_length", "max_new_tokens"),
             presencePenalty = f("presence_penalty"),
             frequencyPenalty = f("frequency_penalty"),
             repetitionPenalty = f("repetition_penalty"),
@@ -75,6 +108,13 @@ class PresetRepository(private val dao: PresetDao) {
             enabled = true,
             rawJson = json
         )
+        // 完全没有任何可用参数/提示词的 JSON（如 {}）视为非预设，避免导入空预设
+        val hasAny = preset.temperature != null || preset.topP != null || preset.topK != null ||
+            preset.maxTokens != null || preset.presencePenalty != null ||
+            preset.frequencyPenalty != null || preset.repetitionPenalty != null ||
+            preset.promptTemplate.isNotBlank()
+        require(hasAny) { "未识别的酒馆预设格式（没有可用参数或提示词）" }
+        preset
     }
 
     /**

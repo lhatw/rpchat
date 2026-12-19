@@ -55,8 +55,9 @@ class MemoryRetriever {
     }
 
     fun cosine(a: List<Float>, b: List<Float>): Float {
-        val n = minOf(a.size, b.size)
-        if (n == 0) return 0f
+        // 维度不一致（如切换了 embedding 模型）直接视为不相似，避免按短边静默算错
+        if (a.isEmpty() || a.size != b.size) return 0f
+        val n = a.size
         var dot = 0f
         var normA = 0f
         var normB = 0f

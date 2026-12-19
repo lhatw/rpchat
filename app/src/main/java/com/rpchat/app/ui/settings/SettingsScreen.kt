@@ -12,6 +12,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -33,7 +34,12 @@ fun SettingsScreen(
     val settings by vm.settings.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    var pendingImport by remember { mutableStateOf<String?>(null) }
+
+    fun showMessage(msg: String) {
+        scope.launch { snackbarHostState.showSnackbar(msg) }
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -42,7 +48,7 @@ fun SettingsScreen(
             scope.launch {
                 val json = container.backupManager.export()
                 context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                message = "备份已导出"
+                showMessage("备份已导出")
             }
         }
     }
@@ -51,16 +57,30 @@ fun SettingsScreen(
     ) { uri ->
         if (uri != null) {
             val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            if (text != null) {
-                scope.launch {
-                    val result = container.backupManager.import(text)
-                    message = result.fold({ it }, { "导入失败：${it.message}" })
-                }
+            if (text.isNullOrBlank()) {
+                showMessage("读取备份文件失败或文件为空")
+            } else {
+                // 先暂存，弹出确认框后再覆盖现有数据
+                pendingImport = text
             }
         }
     }
 
+    var nameText by remember { mutableStateOf(settings.userName) }
+    var budgetText by remember { mutableStateOf(settings.tokenBudget.toString()) }
+    var budgetFocused by remember { mutableStateOf(false) }
+    // 外部变化（如滑块）时同步输入框；输入过程中不打断光标
+    LaunchedEffect(settings.userName) { if (nameText != settings.userName) nameText = settings.userName }
+    LaunchedEffect(settings.tokenBudget) {
+        if (!budgetFocused && budgetText != settings.tokenBudget.toString()) budgetText = settings.tokenBudget.toString()
+    }
+    LaunchedEffect(budgetFocused) {
+        if (!budgetFocused) budgetText = settings.tokenBudget.toString()
+    }
+
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("设置") },
@@ -85,14 +105,17 @@ fun SettingsScreen(
                         container.avatarStore.delete(settings.userAvatarUri)
                         scope.launch { vm.setUserAvatar(path) }
                     },
-                    onError = { message = it }
+                    onError = { showMessage(it) }
                 )
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f)) {
                     Text("点击头像更换", style = MaterialTheme.typography.bodySmall)
                     OutlinedTextField(
-                        value = settings.userName,
-                        onValueChange = { scope.launch { vm.setUserName(it) } },
+                        value = nameText,
+                        onValueChange = { v ->
+                            nameText = v
+                            scope.launch { vm.setUserName(v) }
+                        },
                         label = { Text("你的昵称（用于头像末字与 {{user}}）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -148,11 +171,21 @@ fun SettingsScreen(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
             OutlinedTextField(
-                value = settings.tokenBudget.toString(),
-                onValueChange = { v -> v.toIntOrNull()?.let { vm.setTokenBudget(it.coerceIn(1000, 1000000)) } },
-                label = { Text("精确数值") },
+                value = budgetText,
+                onValueChange = { v ->
+                    // 只允许数字，输入过程中不强制改写文本；合法范围(1000..1000000)才写盘
+                    val digits = v.filter { it.isDigit() }.take(7)
+                    budgetText = digits
+                    digits.toIntOrNull()?.let { n ->
+                        if (n in 1000..1000000) vm.setTokenBudget(n)
+                    }
+                },
+                label = { Text("精确数值（1000–1000000）") },
                 singleLine = true,
-                modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .fillMaxWidth()
+                    .onFocusChanged { budgetFocused = it.isFocused }
             )
             SwitchRow("开发者模式（查看 Prompt）", settings.developerMode) {
                 vm.setDeveloperMode(it)
@@ -166,7 +199,7 @@ fun SettingsScreen(
             }
 
             SectionTitle("数据")
-            SettingsItem("导出全部备份", "角色 + 会话 + 消息 + API 配置") {
+            SettingsItem("导出全部备份", "角色 + 会话 + 消息 + 记忆 + 预设 + API 配置") {
                 exportLauncher.launch("rpchat-backup-${System.currentTimeMillis()}.json")
             }
             SettingsItem("导入备份", "从 JSON 备份恢复（会覆盖现有数据）") {
@@ -185,11 +218,25 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(16.dp)
             )
-
-            message?.let { msg ->
-                Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { message = null }) { Text("知道了") } }) { Text(msg) }
-            }
         }
+    }
+
+    pendingImport?.let { text ->
+        AlertDialog(
+            onDismissRequest = { pendingImport = null },
+            title = { Text("导入备份") },
+            text = { Text("导入会覆盖当前所有角色、会话、消息、记忆、预设与 API 配置，且不可恢复。确定继续吗？") },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingImport = null
+                    scope.launch {
+                        val result = container.backupManager.import(text)
+                        showMessage(result.fold({ it }, { "导入失败：${it.message}" }))
+                    }
+                }) { Text("覆盖导入", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingImport = null }) { Text("取消") } }
+        )
     }
 }
 

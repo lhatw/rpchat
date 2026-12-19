@@ -66,7 +66,9 @@ class SkillRepository(private val context: Context, private val db: AppDatabase)
             var entry = zis.nextEntry
             while (entry != null) {
                 if (!entry.isDirectory && entry.name.substringAfterLast('/').equals("SKILL.md", ignoreCase = true)) {
-                    val text = zis.bufferedReader().use { it.readText() }
+                    // 不能用 bufferedReader().use，它会关闭整个 ZipInputStream 导致后续 entry 读取失败；
+                    // ZipInputStream.readBytes() 只读到当前 entry 末尾，不关闭底层流。
+                    val text = String(zis.readBytes(), Charsets.UTF_8)
                     SkillManager.parse(text)?.let { parsed ->
                         saveParsedSkill(parsed, text)
                         count++

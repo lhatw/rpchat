@@ -41,6 +41,7 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = { TopAppBar(title = { Text("API 配置") }) },
         floatingActionButton = {
             FloatingActionButton(onClick = { onEditProfile("new") }) {

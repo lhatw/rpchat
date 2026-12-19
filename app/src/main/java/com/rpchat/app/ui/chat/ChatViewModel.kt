@@ -5,18 +5,23 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.rpchat.app.AppContainer
 import com.rpchat.app.data.db.CharacterEntity
+import com.rpchat.app.data.db.MemoryEntity
 import com.rpchat.app.data.db.MessageEntity
 import com.rpchat.app.data.db.SessionEntity
+import com.rpchat.app.data.db.SummaryEntity
 import com.rpchat.app.data.model.ApiProfile
 import com.rpchat.app.data.model.ChatMessage
 import com.rpchat.app.data.model.MessageRole
 import com.rpchat.app.data.model.ContextBreakdown
 import com.rpchat.app.data.model.ToolChatMessage
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ChatViewModel(
     private val container: AppContainer,
@@ -25,6 +30,7 @@ class ChatViewModel(
 
     private val db = container.database
     private var generateJob: Job? = null
+    private var summarizeRunning = false
 
     val session: StateFlow<SessionEntity?> = db.sessionDao().getByIdFlow(sessionId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -55,6 +61,10 @@ class ChatViewModel(
     private val _retrievalUsed = MutableStateFlow("未启用")
     val retrievalUsed: StateFlow<String> = _retrievalUsed.asStateFlow()
 
+    /** 记忆助手是否正在总结（防止连点重复提交） */
+    private val _summarizing = MutableStateFlow(false)
+    val summarizing: StateFlow<Boolean> = _summarizing.asStateFlow()
+
     /** 更新上下文策略/预算/工具开关 */
     fun updateContextTools(strategy: Int, budget: Int, tools: Boolean) = viewModelScope.launch {
         db.sessionDao().updateContextTools(sessionId, strategy, budget, tools, System.currentTimeMillis())
@@ -70,7 +80,13 @@ class ChatViewModel(
     /** 发送用户输入并生成 AI 回复（支持斜杠指令） */
     fun send(text: String) {
         val content = text.trim()
-        if (content.isEmpty() || _generating.value) return
+        if (content.isEmpty()) return
+        if (_generating.value) {
+            if (content.startsWith("/")) {
+                viewModelScope.launch { _error.send("正在生成中，请先停止后再执行指令") }
+            }
+            return
+        }
 
         when {
             content.startsWith("/记忆 ") -> {
@@ -82,8 +98,11 @@ class ChatViewModel(
                 return
             }
             content == "/清空" -> {
-                clearAllMessages()
-                viewModelScope.launch { _error.send("已清空当前会话的聊天记录") }
+                viewModelScope.launch {
+                    val ok = clearAllMessagesInternal()
+                    if (ok) _error.send("已清空当前会话的聊天记录（保留开场白）")
+                    else _error.send("正在生成中，请先停止后再清空")
+                }
                 return
             }
             content == "/重生成" -> {
@@ -109,40 +128,56 @@ class ChatViewModel(
         }
     }
 
-    /** 对话内记忆提问：检索记忆 + 模型问答，结果作为消息插入会话 */
+    /** 对话内记忆提问：使用会话记忆助手 API 配置 + 按检索方式召回记忆，结果作为消息插入会话 */
     private fun askMemoryInChat(question: String) {
         if (question.isBlank()) return
         viewModelScope.launch {
             db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = "/记忆 $question"))
             _generating.value = true
             _streamingText.value = ""
-            val profile = resolveProfile(session.value)
-            if (profile == null) {
-                _error.send("请先在「配置」页添加并启用 API 配置")
+            try {
+                val s = session.value
+                val allState = container.apiConfigRepo.state.first()
+                // 优先使用会话指定的记忆助手 API 配置
+                val profile = s?.memoryProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+                    ?: allState.activeProfile
+                if (profile == null) {
+                    _error.send("请先在「配置」页添加并启用 API 配置")
+                    return@launch
+                }
+                val char = character.value
+                val entries = if (char != null) db.memoryDao().getForChatOnce(char.id, sessionId) else emptyList()
+                val (rag, _) = buildRag(s, entries, question)
+                val contextText = buildString {
+                    append("你是角色的记忆助手。以下是已知记忆，请严格依据它们回答问题；没有相关信息就如实说明。\n")
+                    if (!char?.memoryDoc.isNullOrBlank()) {
+                        append("\n【角色记忆文档】\n").append(char!!.memoryDoc)
+                    }
+                    if (!s?.sessionMemoryDoc.isNullOrBlank()) {
+                        append("\n【会话记忆文档】\n").append(s!!.sessionMemoryDoc)
+                    }
+                    if (rag.isNotBlank()) append("\n").append(rag)
+                }
+                val result = container.modelGateway.askOnce(profile, contextText, question)
+                val answer = result.error ?: result.content
+                db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = answer))
+                touchSession()
+            } finally {
                 _generating.value = false
-                return@launch
             }
-            val char = character.value
-            val entries = if (char != null) db.memoryDao().getForChatOnce(char.id, sessionId) else emptyList()
-            val scored = container.memoryRetriever.retrieve(entries, question, 6)
-            val contextText = buildString {
-                append("你是角色的记忆助手。以下是已知记忆，请严格依据它们回答问题；没有相关信息就如实说明。\n")
-                if (scored.isNotEmpty()) append("\n").append(container.memoryRetriever.formatForPrompt(scored))
-            }
-            val result = container.modelGateway.askOnce(profile, contextText, question)
-            val answer = result.error ?: result.content
-            db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = answer))
-            touchSession()
-            _generating.value = false
         }
     }
 
-    /** 重新生成最后一条 AI 回复 */
+    /** 重新生成最后一条 AI 回复（仅当最后一条确实是 AI 回复时才删除，避免误删更早的正常回复） */
     fun regenerate() {
         if (_generating.value) return
         viewModelScope.launch {
             val msgs = db.messageDao().getBySessionOnce(sessionId)
-            msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.let { db.messageDao().delete(it) }
+            val last = msgs.lastOrNull()
+            if (last != null && last.role == MessageRole.ASSISTANT) {
+                db.messageDao().delete(last)
+                onMessagesRemoved(last.id)
+            }
             generate()
         }
     }
@@ -150,32 +185,40 @@ class ChatViewModel(
     /** 编辑某条消息并从此重发 */
     fun editAndResend(messageId: Long, newContent: String) {
         if (_generating.value) return
+        if (newContent.isBlank()) return
         viewModelScope.launch {
             val msgs = db.messageDao().getBySessionOnce(sessionId)
             val index = msgs.indexOfFirst { it.id == messageId }
             if (index < 0) return@launch
             msgs.drop(index).forEach { db.messageDao().delete(it) }
-            db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = newContent))
+            onMessagesRemoved(messageId)
+            db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.USER, content = newContent.trim()))
             touchSession()
             generate()
         }
     }
 
+    /** 停止生成：取消协程，由 generateStream/工具循环的收尾逻辑保存已生成内容并复位状态 */
     fun stop() {
-        generateJob?.cancel()
-        viewModelScope.launch {
-            val text = _streamingText.value
-            if (text.isNotBlank()) {
-                db.messageDao().insert(MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = text))
-            }
-            _streamingText.value = ""
+        val job = generateJob
+        if (job != null && job.isActive) {
+            job.cancel()
+        } else {
             _generating.value = false
+            _streamingText.value = ""
         }
     }
 
     fun clearAllMessages() = viewModelScope.launch {
-        if (_generating.value) return@launch
+        if (!clearAllMessagesInternal()) _error.send("正在生成中，请先停止后再清空")
+    }
+
+    private suspend fun clearAllMessagesInternal(): Boolean {
+        if (_generating.value) return false
         db.messageDao().deleteBySession(sessionId)
+        // 清空后旧摘要/总结节点必须失效，否则 AI 仍会“记得”已清空的内容
+        db.summaryDao().deleteBySession(sessionId)
+        db.sessionDao().setLastSummaryMsgId(sessionId, 0)
         // 保留角色开场白作为第一条 AI 消息
         val char = character.value
         if (!char?.opening.isNullOrBlank()) {
@@ -183,6 +226,7 @@ class ChatViewModel(
                 MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = char.opening)
             )
         }
+        return true
     }
 
     fun updateSessionMeta(title: String, note: String) = viewModelScope.launch {
@@ -201,7 +245,7 @@ class ChatViewModel(
         )
     }
 
-    /** 解析本会话实际使用的 API 配置：会话覆盖 > 全局默认 */
+    /** 解析本会话实际使用的 API 配置：会话覆盖 > 全局默认（覆盖配置被删时回退全局默认） */
     private suspend fun resolveProfile(s: SessionEntity?): ApiProfile? {
         val allState = container.apiConfigRepo.state.first()
         if (s == null || !s.useSessionOverride) return allState.activeProfile
@@ -209,8 +253,8 @@ class ChatViewModel(
         val base: ApiProfile = (if (!s.overrideProfileId.isNullOrBlank()) {
             allState.profiles.firstOrNull { it.id == s.overrideProfileId }
         } else {
-            allState.activeProfile
-        }) ?: return null
+            null
+        }) ?: allState.activeProfile ?: return null
 
         // 会话级参数覆盖
         return base.copy(
@@ -220,6 +264,45 @@ class ChatViewModel(
             maxTokens = s.maxTokens ?: base.maxTokens,
             contextMessages = s.contextMessages ?: base.contextMessages
         )
+    }
+
+    /**
+     * 按会话的检索方式召回记忆：
+     * - mode 0 自动：有向量配置用向量，否则本地
+     * - mode 1 本地字符；mode 2 向量 API（未配置则回退本地）
+     * 返回 (注入 system prompt 的召回文本, 实际使用方式描述)
+     */
+    private suspend fun buildRag(s: SessionEntity?, entries: List<MemoryEntity>, query: String): Pair<String, String> {
+        if (entries.isEmpty()) return "" to "已启用（无记忆条目）"
+        if (query.isBlank()) return "" to "已启用（无可用查询）"
+        val topK = (s?.ragTopK ?: 3).coerceAtLeast(1)
+        val mode = s?.retrievalMode ?: 0
+        val allState = container.apiConfigRepo.state.first()
+        val sessionVector = s?.embeddingProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+        val vectorProfile = sessionVector ?: container.embeddingRepo.findEmbeddingProfile()
+        val useVector = when (mode) {
+            1 -> false
+            2 -> true
+            else -> vectorProfile != null
+        }
+        if (useVector && vectorProfile != null) {
+            val vecs = container.embeddingRepo.ensureVectors(entries, vectorProfile)
+            val qv = container.embeddingRepo.embedQuery(query, vectorProfile)
+            if (vecs.isSuccess && qv.isSuccess && qv.getOrThrow().isNotEmpty()) {
+                val scored = container.memoryRetriever.retrieveByVectors(entries, vecs.getOrThrow(), qv.getOrThrow(), topK)
+                val text = if (scored.isNotEmpty()) container.memoryRetriever.formatForPrompt(scored) else ""
+                // 向量调用成功但无得分>0 的条目属于正常结果，不再误报为“向量不可用”
+                return text to "向量API（${vectorProfile.name}）"
+            }
+            // 向量调用失败才回退本地
+            val local = container.memoryRetriever.retrieve(entries, query, topK)
+            val text = if (local.isNotEmpty()) container.memoryRetriever.formatForPrompt(local) else ""
+            return text to "本地字符（向量调用失败，已回退）"
+        }
+        val local = container.memoryRetriever.retrieve(entries, query, topK)
+        val text = if (local.isNotEmpty()) container.memoryRetriever.formatForPrompt(local) else ""
+        val label = if (mode == 2) "向量API（未配置，已回退本地）" else "本地字符"
+        return text to label
     }
 
     private suspend fun generate() {
@@ -233,12 +316,16 @@ class ChatViewModel(
             _error.send("请先在「配置」页添加并启用 API 配置")
             return
         }
+        // 会话手动参数只在开启“启用会话级设置”时生效
+        val sessTemp = if (s?.useSessionOverride == true) s.temperature else null
+        val sessTopP = if (s?.useSessionOverride == true) s.topP else null
+        val sessMaxTokens = if (s?.useSessionOverride == true) s.maxTokens else null
         // 酒馆预设：会话>角色>全局 逐字段合并，会话手动参数 > 预设 > 配置默认
         val preset = container.presetRepo.resolve(char.id, sessionId)
         profile = profile.copy(
-            temperature = s?.temperature ?: preset.temperature ?: profile.temperature,
-            topP = s?.topP ?: preset.topP ?: profile.topP,
-            maxTokens = s?.maxTokens ?: preset.maxTokens ?: profile.maxTokens,
+            temperature = sessTemp ?: preset.temperature ?: profile.temperature,
+            topP = sessTopP ?: preset.topP ?: profile.topP,
+            maxTokens = sessMaxTokens ?: preset.maxTokens ?: profile.maxTokens,
             topK = preset.topK,
             presencePenalty = preset.presencePenalty,
             frequencyPenalty = preset.frequencyPenalty,
@@ -253,36 +340,9 @@ class ChatViewModel(
         var ragText = ""
         if (s?.ragEnabled == true) {
             val lastUser = historyEntities.lastOrNull { it.role == MessageRole.USER }?.content.orEmpty()
-            val mode = s.retrievalMode
-            val allState = container.apiConfigRepo.state.first()
-            val sessionVectorProfile = s.embeddingProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
-            val vectorProfile = sessionVectorProfile ?: container.embeddingRepo.findEmbeddingProfile()
-
-            val useVector = when (mode) {
-                1 -> false
-                2 -> true
-                else -> vectorProfile != null
-            }
-            if (useVector && vectorProfile != null) {
-                val vecs = container.embeddingRepo.ensureVectors(memoryEntries, vectorProfile)
-                val qv = container.embeddingRepo.embedQuery(lastUser, vectorProfile)
-                val scored = if (vecs.isSuccess && qv.isSuccess && qv.getOrThrow().isNotEmpty()) {
-                    container.memoryRetriever.retrieveByVectors(memoryEntries, vecs.getOrThrow(), qv.getOrThrow(), s.ragTopK)
-                } else emptyList()
-                if (scored.isNotEmpty()) {
-                    ragText = container.memoryRetriever.formatForPrompt(scored)
-                    _retrievalUsed.value = "向量API（${vectorProfile.name}）"
-                } else {
-                    // 向量失败回退本地
-                    val local = container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
-                    if (local.isNotEmpty()) ragText = container.memoryRetriever.formatForPrompt(local)
-                    _retrievalUsed.value = "本地字符（向量不可用，已回退）"
-                }
-            } else {
-                val local = container.memoryRetriever.retrieve(memoryEntries, lastUser, s.ragTopK)
-                if (local.isNotEmpty()) ragText = container.memoryRetriever.formatForPrompt(local)
-                _retrievalUsed.value = if (mode == 2) "向量API（未配置，已回退本地）" else "本地字符"
-            }
+            val (text, label) = buildRag(s, memoryEntries, lastUser)
+            ragText = text
+            _retrievalUsed.value = label
         } else {
             _retrievalUsed.value = "未启用"
         }
@@ -296,6 +356,11 @@ class ChatViewModel(
             ragText = ragText,
             presetPrompt = preset.promptTemplate
         )
+        val memoryTokensText = buildString {
+            if (char.memoryDoc.isNotBlank()) append(char.memoryDoc)
+            if (!s?.sessionMemoryDoc.isNullOrBlank()) append("\n\n").append(s!!.sessionMemoryDoc)
+            if (memoryEntries.isNotEmpty()) append("\n\n").append(container.promptBuilder.formatEntries(memoryEntries))
+        }
 
         // 技能清单（渐进式披露）
         val skillsText = if (s?.toolsEnabled == true && settings.toolsEnabled) {
@@ -305,23 +370,30 @@ class ChatViewModel(
 
         val strategy = s?.contextStrategy ?: 0
         val budget = (s?.tokenBudget?.takeIf { it > 0 } ?: settings.tokenBudget).coerceAtLeast(1024)
-        val summaries = db.summaryDao().getBySessionOnce(sessionId)
 
-        // 分层摘要：若开启且需要，先生成 level0 摘要（不阻塞太久，用 askOnce）
-        if (strategy == 1 && container.contextManager.needsSummary(historyEntities, summaries, 12)) {
-            generateLevel0Summary(profile, char.name, historyEntities, summaries)
+        // 分层摘要：先生成 level0 分块摘要，积累足够多后合并为 level1 汇总
+        if (strategy == 1) {
+            val before = db.summaryDao().getBySessionOnce(sessionId)
+            if (container.contextManager.needsSummary(historyEntities, before, 12)) {
+                generateLevel0Summary(profile, char.name, historyEntities, before)
+            }
+            val after = db.summaryDao().getBySessionOnce(sessionId)
+            if (container.contextManager.needsRollup(after, 4)) {
+                generateLevel1Rollup(profile, char.name, after)
+            }
         }
-
+        val summaries = db.summaryDao().getBySessionOnce(sessionId)
         val organized = container.contextManager.organize(
             systemPrompt = systemPrompt,
             skillsText = skillsText,
             ragText = ragText,
             history = historyEntities,
-            summaries = db.summaryDao().getBySessionOnce(sessionId),
+            summaries = summaries,
             strategy = strategy,
             budget = budget,
             reserveForReply = profile.maxTokens / 2,
-            recentRounds = profile.contextMessages / 2
+            recentRounds = (profile.contextMessages / 2).coerceAtLeast(1),
+            memoryText = memoryTokensText
         )
         _contextBreakdown.value = organized.breakdown
 
@@ -341,81 +413,99 @@ class ChatViewModel(
         val sb = StringBuilder()
         var failed = false
         generateJob = viewModelScope.launch {
-            container.modelGateway.chatStream(profile, requestMessages)
-                .collect { result ->
-                    if (result.error != null) {
-                        failed = true
-                        _error.trySend(result.error)
-                    } else {
-                        sb.append(result.content)
-                        _streamingText.value = sb.toString()
+            try {
+                container.modelGateway.chatStream(profile, requestMessages)
+                    .collect { result ->
+                        if (result.error != null) {
+                            failed = true
+                            _error.trySend(result.error)
+                        } else {
+                            sb.append(result.content)
+                            _streamingText.value = sb.toString()
+                        }
                     }
+            } catch (e: CancellationException) {
+                throw e
+            } finally {
+                // 取消后仍需落库已生成内容，必须在 NonCancellable 中执行挂起操作
+                withContext(NonCancellable) {
+                    if (!failed && sb.isNotBlank()) {
+                        db.messageDao().insert(
+                            MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = sb.toString())
+                        )
+                        touchSession()
+                    }
+                    _streamingText.value = ""
+                    _generating.value = false
                 }
-            if (sb.isNotBlank()) {
-                db.messageDao().insert(
-                    MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = sb.toString())
-                )
-                touchSession()
             }
-            _streamingText.value = ""
-            _generating.value = false
         }
     }
 
     /** 工具调用多轮循环（非流式，逐轮执行 tool_calls） */
     private fun generateWithTools(profile: ApiProfile, charName: String, requestMessages: List<ChatMessage>, s: SessionEntity?) {
+        _debugPrompt.value = debugDump(profile.model, requestMessages)
         _generating.value = true
         _streamingText.value = ""
+        val cid = s?.characterId ?: 0L
         generateJob = viewModelScope.launch {
-            val registry = container.toolRegistry
-            registry.currentCharacterId = s?.characterId ?: 0L
-            registry.currentSessionId = sessionId
-            val tools = registry.toOpenAITools()
-            val msgs = requestMessages.map { m ->
-                ToolChatMessage(role = m.role.name.lowercase(), content = m.content)
-            }.toMutableList()
+            try {
+                val registry = container.toolRegistry
+                val tools = registry.toOpenAITools()
+                val msgs = requestMessages.map { m ->
+                    ToolChatMessage(role = m.role.name.lowercase(), content = m.content)
+                }.toMutableList()
 
-            var finalAnswer = ""
-            var rounds = 0
-            val maxRounds = 6
-            while (rounds < maxRounds) {
-                rounds++
-                val result = container.modelGateway.chatWithTools(profile, msgs, tools)
-                if (result.error != null) {
-                    _error.trySend(result.error)
-                    break
-                }
-                if (result.toolCalls.isEmpty()) {
-                    finalAnswer = result.content.orEmpty()
-                    break
-                }
-                // 追加 assistant 的 tool_calls 消息
-                msgs += ToolChatMessage(
-                    role = "assistant",
-                    content = result.content,
-                    toolCalls = result.toolCalls.map {
-                        ToolChatMessage.ToolCallOut(it.id, it.name, it.argumentsJson)
+                var finalAnswer = ""
+                var errorMsg: String? = null
+                var rounds = 0
+                val maxRounds = 6
+                while (rounds < maxRounds) {
+                    rounds++
+                    val result = container.modelGateway.chatWithTools(profile, msgs, tools)
+                    if (result.error != null) {
+                        errorMsg = result.error
+                        break
                     }
-                )
-                // 执行每个工具并追加结果
-                result.toolCalls.forEach { call ->
-                    val args = runCatching {
-                        JsonParser.parseString(call.argumentsJson).asJsonObject
-                    }.getOrDefault(com.google.gson.JsonObject())
-                    val output = registry.execute(call.name, args).take(8000)
-                    msgs += ToolChatMessage(role = "tool", content = output, toolCallId = call.id)
+                    if (result.toolCalls.isEmpty()) {
+                        finalAnswer = result.content.orEmpty()
+                        break
+                    }
+                    // 追加 assistant 的 tool_calls 消息
+                    msgs += ToolChatMessage(
+                        role = "assistant",
+                        content = result.content,
+                        toolCalls = result.toolCalls.map {
+                            ToolChatMessage.ToolCallOut(it.id, it.name, it.argumentsJson)
+                        }
+                    )
+                    // 执行每个工具并追加结果（按次传入角色/会话 id，避免全局状态串会话）
+                    result.toolCalls.forEach { call ->
+                        val args = runCatching {
+                            JsonParser.parseString(call.argumentsJson).asJsonObject
+                        }.getOrDefault(com.google.gson.JsonObject())
+                        val output = registry.execute(call.name, args, cid, sessionId).take(8000)
+                        msgs += ToolChatMessage(role = "tool", content = output, toolCallId = call.id)
+                    }
                 }
+                if (errorMsg != null) {
+                    _error.send(errorMsg)
+                } else {
+                    if (finalAnswer.isBlank() && rounds >= maxRounds) {
+                        finalAnswer = "（工具调用达到上限，未产生最终回复）"
+                    }
+                    if (finalAnswer.isBlank()) {
+                        _error.send("模型未返回内容")
+                    } else {
+                        db.messageDao().insert(
+                            MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = finalAnswer)
+                        )
+                        touchSession()
+                    }
+                }
+            } finally {
+                withContext(NonCancellable) { _generating.value = false }
             }
-            if (finalAnswer.isBlank() && rounds >= maxRounds) {
-                finalAnswer = "（工具调用达到上限，未产生最终回复）"
-            }
-            if (finalAnswer.isNotBlank()) {
-                db.messageDao().insert(
-                    MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = finalAnswer)
-                )
-                touchSession()
-            }
-            _generating.value = false
         }
     }
 
@@ -424,7 +514,7 @@ class ChatViewModel(
         profile: ApiProfile,
         charName: String,
         history: List<MessageEntity>,
-        summaries: List<com.rpchat.app.data.db.SummaryEntity>
+        summaries: List<SummaryEntity>
     ) {
         val chunk = container.contextManager.nextChunk(history, summaries, 12)
         if (chunk.isEmpty()) return
@@ -433,7 +523,7 @@ class ChatViewModel(
         val result = container.modelGateway.askOnce(profile, "你是剧情摘要助手，与角色「$charName」无关，只做客观总结。", prompt)
         if (result.error == null && result.content.isNotBlank()) {
             db.summaryDao().insert(
-                com.rpchat.app.data.db.SummaryEntity(
+                SummaryEntity(
                     sessionId = sessionId,
                     level = 0,
                     startMsgId = chunk.first().id,
@@ -445,14 +535,54 @@ class ChatViewModel(
         }
     }
 
+    /** 把若干 level0 摘要汇总为 level1 长程摘要，并清理被覆盖的 level0 摘要 */
+    private suspend fun generateLevel1Rollup(
+        profile: ApiProfile,
+        charName: String,
+        summaries: List<SummaryEntity>
+    ) {
+        val level0 = summaries.filter { it.level == 0 }.sortedBy { it.endMsgId }
+        if (level0.size < 2) return
+        val existingL1 = summaries.filter { it.level == 1 }
+        val text = buildString {
+            if (existingL1.isNotEmpty()) {
+                appendLine("已有历史汇总：")
+                existingL1.forEach { appendLine("- ${it.content}") }
+                appendLine()
+            }
+            appendLine("新增剧情摘要：")
+            level0.forEach { appendLine("- ${it.content}") }
+        }
+        val prompt = "请把下面的剧情摘要进一步汇总为一段更精炼的长期剧情概要（第三人称，保留关键人物、关系、设定、约定与重要事件），控制在500字内：\n\n$text"
+        val result = container.modelGateway.askOnce(profile, "你是剧情汇总助手，与角色「$charName」无关，只做客观归纳。", prompt)
+        if (result.error == null && result.content.isNotBlank()) {
+            db.summaryDao().insert(
+                SummaryEntity(
+                    sessionId = sessionId,
+                    level = 1,
+                    startMsgId = level0.first().startMsgId,
+                    endMsgId = level0.last().endMsgId,
+                    content = result.content,
+                    tokenEstimate = container.tokenEstimator.estimate(result.content)
+                )
+            )
+            // 旧的 level0 已被新 level1 覆盖；保留旧 level1 会重复，这里一并清掉旧 level1 后重建单条
+            existingL1.forEach { db.summaryDao().delete(it) }
+            db.summaryDao().deleteLevel0BySession(sessionId)
+        }
+    }
+
     /** 删除单条消息（真删库，AI 后续不会再读到） */
     fun deleteMessage(messageId: Long) = viewModelScope.launch {
         db.messageDao().getById(messageId)?.let { db.messageDao().delete(it) }
+        onMessagesRemoved(messageId)
     }
 
     /** 批量删除消息（多选模式） */
     fun deleteMessages(ids: Set<Long>) = viewModelScope.launch {
+        if (ids.isEmpty()) return@launch
         ids.forEach { id -> db.messageDao().getById(id)?.let { db.messageDao().delete(it) } }
+        onMessagesRemoved(ids.min())
     }
 
     /** 续写：删掉该条之后的消息，从该条继续生成新回复 */
@@ -462,7 +592,9 @@ class ChatViewModel(
             val msgs = db.messageDao().getBySessionOnce(sessionId)
             val index = msgs.indexOfFirst { it.id == messageId }
             if (index < 0) return@launch
-            msgs.drop(index + 1).forEach { db.messageDao().delete(it) }
+            val following = msgs.drop(index + 1)
+            following.forEach { db.messageDao().delete(it) }
+            following.firstOrNull()?.let { onMessagesRemoved(it.id) }
             generate()
         }
     }
@@ -475,11 +607,22 @@ class ChatViewModel(
             val index = msgs.indexOfFirst { it.id == messageId }
             if (index < 0) return@launch
             msgs.drop(index).forEach { db.messageDao().delete(it) }
+            onMessagesRemoved(messageId)
             generate()
         }
     }
 
-    /** 从某条消息建立分支：新会话复制记忆，消息截断到该条 */
+    /** 消息被删除/编辑后：清理覆盖到这些消息的摘要，并把总结节点回退到更早的消息 */
+    private suspend fun onMessagesRemoved(fromMsgId: Long) {
+        db.summaryDao().deleteFromMsg(sessionId, fromMsgId)
+        val s = db.sessionDao().getById(sessionId) ?: return
+        if (s.lastSummaryMsgId >= fromMsgId) {
+            val prev = db.messageDao().getBySessionOnce(sessionId).lastOrNull { it.id < fromMsgId }?.id ?: 0L
+            db.sessionDao().setLastSummaryMsgId(sessionId, prev)
+        }
+    }
+
+    /** 从某条消息建立分支：新会话复制记忆与全部会话级设置，消息截断到该条 */
     fun createBranch(messageId: Long, onCreated: (Long) -> Unit) = viewModelScope.launch {
         val s = session.value ?: return@launch
         val msgs = db.messageDao().getBySessionOnce(sessionId)
@@ -504,7 +647,13 @@ class ChatViewModel(
                 ragTopK = s.ragTopK,
                 contextStrategy = s.contextStrategy,
                 tokenBudget = s.tokenBudget,
-                toolsEnabled = s.toolsEnabled
+                toolsEnabled = s.toolsEnabled,
+                memoryProfileId = s.memoryProfileId,
+                embeddingProfileId = s.embeddingProfileId,
+                ttsProfileId = s.ttsProfileId,
+                imageProfileId = s.imageProfileId,
+                retrievalMode = s.retrievalMode,
+                lastSummaryMsgId = 0L
             )
         )
         // 复制会话级记忆条目到新会话
@@ -513,7 +662,7 @@ class ChatViewModel(
                 m.copy(id = 0, sessionId = newId, createdAt = System.currentTimeMillis(), updatedAt = System.currentTimeMillis())
             )
         }
-        // 复制消息到分支点（含该条），重映射到新 sessionId
+        // 复制消息到分支点（含该条）
         msgs.take(index + 1).forEach { m ->
             db.messageDao().insert(
                 MessageEntity(sessionId = newId, role = m.role, content = m.content, createdAt = m.createdAt)
@@ -522,61 +671,68 @@ class ChatViewModel(
         onCreated(newId)
     }
 
-    /** 记忆助手（聊天页入口）：增量总结并写入单条会话记忆 */
+    /** 记忆助手（聊天页入口）：增量总结并写入单条会话记忆；失败/空结果不更新节点且不推进节点 */
     fun summarizeInChat(requirement: String, appendToDoc: Boolean, onResult: (String) -> Unit) {
-        if (requirement.isBlank()) return
+        if (requirement.isBlank() || summarizeRunning) return
+        summarizeRunning = true
+        _summarizing.value = true
         viewModelScope.launch {
-            val s = session.value ?: return@launch
-            val allState = container.apiConfigRepo.state.first()
-            val profile = s.memoryProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
-                ?: allState.activeProfile
-            if (profile == null) {
-                onResult("请先在「配置」页添加并启用 API 配置")
-                return@launch
-            }
-            val newMessages = db.messageDao().getAfterOnce(sessionId, s.lastSummaryMsgId)
-                .filter { it.role != MessageRole.SYSTEM }
-            if (newMessages.isEmpty()) {
-                onResult("自上次总结以来没有新消息")
-                return@launch
-            }
-            val char = character.value
-            val existing = db.memoryDao().getForChatOnce(char?.id ?: 0L, sessionId)
-                .joinToString("\n") { "- ${it.content}" }
-            val system = "你是记忆整理助手。根据用户要求，从对话中提炼需长期记住的事实。每行一条，不要编号和解释，只输出确实提及的内容。"
-            val user = buildString {
-                appendLine("【要求】\n$requirement")
-                appendLine("\n【本次待总结的新对话】\n" + newMessages.joinToString("\n") { "${it.role}: ${it.content.take(300)}" })
-                appendLine("\n【已有记忆（避免重复）】\n$existing")
-            }
-            val result = container.modelGateway.askOnce(profile, system, user)
-            if (result.error != null) {
-                onResult("${result.error}（节点未更新）")
-                return@launch
-            }
-            val invalidMarkers = listOf("模型未返回内容", "无有效记忆", "没有需要记忆", "无新记忆", "暂无")
-            val lines = result.content.lines()
-                .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-                .filter { it.length >= 2 && invalidMarkers.none { marker -> it.contains(marker) } }
-            if (lines.isEmpty()) {
-                onResult("模型未返回有效记忆内容，节点未更新")
-                return@launch
-            }
-            val merged = lines.joinToString("\n") { "· $it" }
-            db.memoryDao().insert(
-                com.rpchat.app.data.db.MemoryEntity(
-                    characterId = char?.id ?: 0L,
-                    sessionId = sessionId,
-                    content = merged,
-                    category = "助手总结"
+            try {
+                val s = session.value ?: return@launch
+                val allState = container.apiConfigRepo.state.first()
+                val profile = s.memoryProfileId?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+                    ?: allState.activeProfile
+                if (profile == null) {
+                    onResult("请先在「配置」页添加并启用 API 配置")
+                    return@launch
+                }
+                val newMessages = db.messageDao().getAfterOnce(sessionId, s.lastSummaryMsgId)
+                    .filter { it.role != MessageRole.SYSTEM }
+                if (newMessages.isEmpty()) {
+                    onResult("自上次总结以来没有新消息")
+                    return@launch
+                }
+                val char = character.value
+                val existing = db.memoryDao().getForChatOnce(char?.id ?: 0L, sessionId)
+                    .joinToString("\n") { "- ${it.content}" }
+                val system = "你是记忆整理助手。根据用户要求，从对话中提炼需长期记住的事实。每行一条，不要编号和解释，只输出确实提及的内容。"
+                val user = buildString {
+                    appendLine("【要求】\n$requirement")
+                    appendLine("\n【本次待总结的新对话】\n" + newMessages.joinToString("\n") { "${it.role}: ${it.content.take(300)}" })
+                    appendLine("\n【已有记忆（避免重复）】\n$existing")
+                }
+                val result = container.modelGateway.askOnce(profile, system, user)
+                if (result.error != null) {
+                    onResult("${result.error}（节点未更新）")
+                    return@launch
+                }
+                val invalidMarkers = listOf("模型未返回内容", "无有效记忆", "没有需要记忆", "无新记忆", "暂无")
+                val lines = result.content.lines()
+                    .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+                    .filter { it.length >= 2 && invalidMarkers.none { marker -> it.contains(marker) } }
+                if (lines.isEmpty()) {
+                    onResult("模型未返回有效记忆内容，节点未更新")
+                    return@launch
+                }
+                val merged = lines.joinToString("\n") { "· $it" }
+                db.memoryDao().insert(
+                    MemoryEntity(
+                        characterId = char?.id ?: 0L,
+                        sessionId = sessionId,
+                        content = merged,
+                        category = "助手总结"
+                    )
                 )
-            )
-            db.sessionDao().setLastSummaryMsgId(sessionId, newMessages.last().id)
-            if (appendToDoc && char != null) {
-                val updated = char.memoryDoc.trim() + "\n\n【助手总结】\n$merged"
-                db.characterDao().update(char.copy(memoryDoc = updated, updatedAt = System.currentTimeMillis()))
+                db.sessionDao().setLastSummaryMsgId(sessionId, newMessages.last().id)
+                if (appendToDoc && char != null) {
+                    val updated = char.memoryDoc.trim() + "\n\n【助手总结】\n$merged"
+                    db.characterDao().update(char.copy(memoryDoc = updated, updatedAt = System.currentTimeMillis()))
+                }
+                onResult("已生成 ${lines.size} 条记忆并保存到会话记忆")
+            } finally {
+                summarizeRunning = false
+                _summarizing.value = false
             }
-            onResult("已生成 ${lines.size} 条记忆并保存到会话记忆")
         }
     }
 

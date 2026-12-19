@@ -47,10 +47,13 @@ fun ConfigEditScreen(
     var isError by remember { mutableStateOf(false) }
     var categoryExpanded by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(profileId == "new") }
+    // 编辑已有配置时保留其未在表单中展示的字段（createdAt / topK / 惩罚项等）
+    var original by remember { mutableStateOf<ApiProfile?>(null) }
 
     LaunchedEffect(profileId) {
         if (profileId != "new") {
             container.apiConfigRepo.state.first().profiles.firstOrNull { it.id == profileId }?.let { p ->
+                original = p
                 name = p.name
                 category = p.category
                 baseUrl = p.baseUrl
@@ -63,16 +66,23 @@ fun ConfigEditScreen(
             }
             loaded = true
         }
+        // 遵循设置中的“配置中明文显示 API Key”
+        if (container.settingsRepo.settings.first().showKeyPlain) keyVisible = true
     }
 
-    fun buildProfile(id: String) = ApiProfile(
-        id = id, name = name.trim(), baseUrl = baseUrl.trim(), apiKey = apiKey.trim(),
-        model = model.trim(), category = category,
-        temperature = temperature.toFloatOrNull() ?: 0.8f,
-        topP = topP.toFloatOrNull() ?: 0.9f,
-        maxTokens = maxTokens.toIntOrNull() ?: 2048,
-        contextMessages = contextMessages.toIntOrNull() ?: 40
-    )
+    fun buildProfile(id: String): ApiProfile {
+        val orig = original
+        val edited = (orig ?: ApiProfile(id = id, name = "", baseUrl = "", apiKey = "", model = "")).copy(
+            id = id,
+            name = name.trim(), baseUrl = baseUrl.trim(), apiKey = apiKey.trim(),
+            model = model.trim(), category = category,
+            temperature = temperature.toFloatOrNull() ?: 0.8f,
+            topP = topP.toFloatOrNull() ?: 0.9f,
+            maxTokens = maxTokens.toIntOrNull() ?: 2048,
+            contextMessages = contextMessages.toIntOrNull() ?: 40
+        )
+        return edited
+    }
 
     if (!loaded) {
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {

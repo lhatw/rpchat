@@ -27,11 +27,21 @@ class CharacterViewModel(private val container: AppContainer) : ViewModel() {
     }
 
     fun delete(character: CharacterEntity) = viewModelScope.launch {
-        // 级联删除会话与消息，避免孤儿数据
-        val sessions = container.database.sessionDao().getByCharacterOnce(character.id)
-        sessions.forEach { container.database.messageDao().deleteBySession(it.id) }
-        container.database.sessionDao().deleteByCharacter(character.id)
-        container.database.characterDao().delete(character)
+        // 级联删除会话、消息、摘要、记忆、预设与本地图片，避免孤儿数据与残留设置继续生效
+        val db = container.database
+        val sessions = db.sessionDao().getByCharacterOnce(character.id)
+        sessions.forEach { s ->
+            db.messageDao().deleteBySession(s.id)
+            db.summaryDao().deleteBySession(s.id)
+            db.memoryDao().deleteBySession(s.id)
+            db.presetDao().deleteByOwner(com.rpchat.app.data.model.PresetScope.SESSION, s.id)
+        }
+        db.sessionDao().deleteByCharacter(character.id)
+        db.memoryDao().deleteByCharacter(character.id)
+        db.presetDao().deleteByOwner(com.rpchat.app.data.model.PresetScope.CHARACTER, character.id)
+        db.characterDao().delete(character)
+        container.avatarStore.delete(character.avatarUri)
+        container.avatarStore.delete(character.backgroundUri)
     }
 
     class Factory(private val container: AppContainer) : ViewModelProvider.Factory {

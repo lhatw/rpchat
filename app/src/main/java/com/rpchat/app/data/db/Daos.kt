@@ -167,8 +167,17 @@ interface SummaryDao {
     @Delete
     suspend fun delete(entity: SummaryEntity)
 
+    @Query("SELECT * FROM context_summaries")
+    suspend fun getAllOnce(): List<SummaryEntity>
+
     @Query("DELETE FROM context_summaries WHERE session_id = :sessionId")
     suspend fun deleteBySession(sessionId: Long)
+
+    @Query("DELETE FROM context_summaries WHERE session_id = :sessionId AND level = 0")
+    suspend fun deleteLevel0BySession(sessionId: Long)
+
+    @Query("DELETE FROM context_summaries WHERE session_id = :sessionId AND end_msg_id >= :msgId")
+    suspend fun deleteFromMsg(sessionId: Long, msgId: Long)
 
     @Query("DELETE FROM context_summaries")
     suspend fun deleteAll()
@@ -206,6 +215,9 @@ interface PresetDao {
     @Query("SELECT * FROM presets WHERE scope = :scope AND owner_id = :ownerId ORDER BY created_at DESC")
     fun getByOwner(scope: Int, ownerId: Long): Flow<List<PresetEntity>>
 
+    @Query("SELECT * FROM presets")
+    suspend fun getAllOnce(): List<PresetEntity>
+
     @Query("SELECT * FROM presets WHERE scope = :scope AND owner_id = :ownerId AND enabled = 1 ORDER BY created_at DESC")
     suspend fun getEnabledByOwnerOnce(scope: Int, ownerId: Long): List<PresetEntity>
 
@@ -223,6 +235,9 @@ interface PresetDao {
 
     @Query("DELETE FROM presets WHERE id = :id")
     suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM presets WHERE scope = :scope AND owner_id = :ownerId")
+    suspend fun deleteByOwner(scope: Int, ownerId: Long)
 
     @Query("DELETE FROM presets")
     suspend fun deleteAll()

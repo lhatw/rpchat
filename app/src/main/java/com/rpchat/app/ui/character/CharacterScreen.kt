@@ -33,10 +33,11 @@ fun CharacterScreen(
     val characters by vm.characters.collectAsState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
 
     var exportTarget by remember { mutableStateOf<CharacterEntity?>(null) }
-    var importResult by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<com.rpchat.app.data.db.CharacterEntity?>(null) }
+    fun showMessage(msg: String) { scope.launch { snackbarHostState.showSnackbar(msg) } }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
@@ -45,7 +46,7 @@ fun CharacterScreen(
             context.contentResolver.openOutputStream(uri)?.use { out ->
                 out.write(CharacterJson.toJson(exportTarget!!).toByteArray())
             }
-            importResult = "角色已导出"
+            showMessage("角色已导出")
         }
     }
     val importLauncher = rememberLauncherForActivityResult(
@@ -56,14 +57,17 @@ fun CharacterScreen(
             val parsed = text?.let { CharacterJson.fromJson(it) }
             if (parsed != null) {
                 scope.launch { vm.save(parsed.copy(id = 0, name = parsed.name)) }
-                importResult = "角色「${parsed.name}」已导入"
+                showMessage("角色「${parsed.name}」已导入")
             } else {
-                importResult = "导入失败：文件格式不正确"
+                showMessage("导入失败：文件格式不正确")
             }
         }
     }
 
     Scaffold(
+        // 底部 Tab 栏已处理导航栏 inset，这里不再重复预留系统栏高度
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("角色模板") },
@@ -123,12 +127,6 @@ fun CharacterScreen(
                         }
                     }
                 }
-            }
-            importResult?.let { msg ->
-                Snackbar(
-                    modifier = Modifier.padding(8.dp),
-                    action = { TextButton(onClick = { importResult = null }) { Text("知道了") } }
-                ) { Text(msg) }
             }
         }
     }

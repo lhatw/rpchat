@@ -40,6 +40,9 @@ fun CharacterEditScreen(
     var suffix by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var loaded by remember { mutableStateOf(characterId == 0L) }
+    var createdAt by remember { mutableStateOf(System.currentTimeMillis()) }
+    var origAvatar by remember { mutableStateOf<String?>(null) }
+    var origBackground by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(characterId) {
         if (characterId != 0L) {
@@ -54,6 +57,9 @@ fun CharacterEditScreen(
                 example = c.exampleDialogue
                 prefix = c.customPrefix
                 suffix = c.customSuffix
+                createdAt = c.createdAt
+                origAvatar = c.avatarUri
+                origBackground = c.backgroundUri
             }
             loaded = true
         }
@@ -90,10 +96,13 @@ fun CharacterEditScreen(
                                 exampleDialogue = example,
                                 customPrefix = prefix,
                                 customSuffix = suffix,
-                                createdAt = System.currentTimeMillis(),
+                                createdAt = createdAt,
                                 updatedAt = System.currentTimeMillis()
                             )
                             val id = container.database.characterDao().insert(entity)
+                            // 保存成功后清理被替换掉的旧图片文件（取消编辑不会误删）
+                            if (origAvatar != null && origAvatar != avatarUri) container.avatarStore.delete(origAvatar)
+                            if (origBackground != null && origBackground != backgroundUri) container.avatarStore.delete(origBackground)
                             onSaved(id)
                         }
                     }) { Text("保存") }

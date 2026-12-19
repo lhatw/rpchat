@@ -8,7 +8,7 @@ import com.rpchat.app.data.model.MessageRole
 
 /**
  * 上下文管理：分层摘要 + token 预算控制。
- * 层次：system/skills/memory/rag → level1 汇总摘要 → level0 分块摘要 → 最近原文。
+ * 层次：system/skills/memory/rag + 摘要 → 最近原文。
  */
 class ContextManager(
     private val tokenEstimator: TokenEstimator = TokenEstimator
@@ -22,6 +22,9 @@ class ContextManager(
 
     /**
      * 依据预算组织最终请求 messages。
+     * 注意：systemPrompt 已经包含记忆文档/记忆条目/RAG 召回（见 PromptBuilder），这里不再重复拼接 ragText，
+     * ragText / memoryText 仅用于 token 统计。
+     * 摘要统一并入 system 消息，避免在历史中间插入多条 system 消息导致部分兼容 API 报错。
      * @param strategy 0=仅截断 1=分层摘要
      * @param recentRounds 保留最近多少轮原文（1轮=1问1答）
      */
@@ -34,27 +37,22 @@ class ContextManager(
         strategy: Int,
         budget: Int,
         reserveForReply: Int,
-        recentRounds: Int
+        recentRounds: Int,
+        memoryText: String = ""
     ): OrganizedContext {
-        val systemTokens = tokenEstimator.estimate(systemPrompt)
-        val skillTokens = tokenEstimator.estimate(skillsText)
-        // 从 systemPrompt 中拆出 memory 部分较困难，这里把 memory/rag 单独计入
         val ragTokens = tokenEstimator.estimate(ragText)
+        val memoryTokens = tokenEstimator.estimate(memoryText)
+        val mergedSystemTokens = tokenEstimator.estimate(systemPrompt)
+        // systemPrompt 中已含记忆与 RAG 文本，这里拆分出来单独展示，避免重复计数
+        val systemTokens = (mergedSystemTokens - ragTokens - memoryTokens).coerceAtLeast(0)
+        val skillTokens = tokenEstimator.estimate(skillsText)
         val usableBudget = (budget - reserveForReply).coerceAtLeast(512)
 
-        val messages = mutableListOf<ChatMessage>()
-        // system 合并 skills 与 rag
-        val combinedSystem = buildString {
-            append(systemPrompt)
-            if (skillsText.isNotBlank()) append("\n\n").append(skillsText)
-            if (ragText.isNotBlank()) append("\n\n").append(ragText)
-        }
-        messages += ChatMessage(role = MessageRole.SYSTEM, content = combinedSystem)
-
-        var usedTokens = systemTokens + skillTokens + ragTokens
+        var usedTokens = systemTokens + skillTokens + ragTokens + memoryTokens
         val usedSummaryIds = mutableSetOf<Long>()
         var summaryTokens = 0
         var historyTokens = 0
+        val summaryText = StringBuilder()
 
         if (strategy == 1 && summaries.isNotEmpty()) {
             // level1 汇总摘要（最外层，覆盖最早历史）
@@ -62,7 +60,7 @@ class ContextManager(
             for (s in level1) {
                 val t = tokenEstimator.estimate(s.content)
                 if (usedTokens + t <= usableBudget) {
-                    messages += ChatMessage(role = MessageRole.SYSTEM, content = "[历史汇总]\n" + s.content)
+                    summaryText.append("\n\n[历史汇总]\n").append(s.content)
                     usedTokens += t
                     summaryTokens += t
                     usedSummaryIds += s.id
@@ -73,7 +71,7 @@ class ContextManager(
             for (s in level0) {
                 val t = tokenEstimator.estimate(s.content)
                 if (usedTokens + t <= usableBudget) {
-                    messages += ChatMessage(role = MessageRole.SYSTEM, content = "[剧情摘要]\n" + s.content)
+                    summaryText.append("\n\n[剧情摘要]\n").append(s.content)
                     usedTokens += t
                     summaryTokens += t
                     usedSummaryIds += s.id
@@ -81,21 +79,30 @@ class ContextManager(
             }
         }
 
-        // 最近原文：从后往前放，直到预算用尽
-        val recent = history.takeLast(recentRounds * 2)
+        // 最近原文：从后往前放，直到预算用尽；最新一条（本次提问）无论多长都保留
+        val rounds = recentRounds.coerceAtLeast(1)
+        val recent = history.takeLast(rounds * 2)
         val kept = mutableListOf<ChatMessage>()
-        for (m in recent.asReversed()) {
+        for ((idx, m) in recent.asReversed().withIndex()) {
             val t = tokenEstimator.estimate(m.content) + 4
-            if (usedTokens + t > usableBudget) break
+            if (idx > 0 && usedTokens + t > usableBudget) break
             kept += ChatMessage(role = m.role, content = m.content)
             usedTokens += t
             historyTokens += t
         }
+
+        val combinedSystem = buildString {
+            append(systemPrompt)
+            if (skillsText.isNotBlank()) append("\n\n").append(skillsText)
+            if (summaryText.isNotEmpty()) append(summaryText)
+        }.trim()
+        val messages = mutableListOf(ChatMessage(role = MessageRole.SYSTEM, content = combinedSystem))
         messages += kept.asReversed()
 
         val breakdown = ContextBreakdown(
             systemTokens = systemTokens,
             skillListTokens = skillTokens,
+            memoryTokens = memoryTokens,
             ragTokens = ragTokens,
             summaryTokens = summaryTokens,
             historyTokens = historyTokens,

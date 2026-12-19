@@ -25,8 +25,9 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
     val skills by vm.skills.collectAsState(initial = emptyList())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var message by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var deleteTarget by remember { mutableStateOf<SkillEntity?>(null) }
+    fun showMessage(msg: String) { scope.launch { snackbarHostState.showSnackbar(msg) } }
 
     val importLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
@@ -34,12 +35,13 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
         if (uri != null) {
             scope.launch {
                 val r = container.skillRepo.importFromUri(uri)
-                message = r.fold({ "已导入 $it 个技能" }, { "导入失败：${it.message}" })
+                showMessage(r.fold({ "已导入 $it 个技能" }, { "导入失败：${it.message}" }))
             }
         }
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("技能 Skills") },
@@ -81,9 +83,6 @@ fun SkillScreen(container: AppContainer, onBack: () -> Unit) {
                         )
                     }
                 }
-            }
-            message?.let { msg ->
-                Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { message = null }) { Text("知道了") } }) { Text(msg) }
             }
         }
     }

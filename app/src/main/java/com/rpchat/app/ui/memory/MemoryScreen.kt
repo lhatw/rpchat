@@ -429,7 +429,7 @@ private fun MemoryAssistantTab(
                             Text("· $entry", style = MaterialTheme.typography.bodyMedium)
                             Spacer(Modifier.height(4.dp))
                         }
-                        if (appendToDoc) {
+                        if (summaryState.appended) {
                             Spacer(Modifier.height(8.dp))
                             Text("已追加到角色记忆文档", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                         }

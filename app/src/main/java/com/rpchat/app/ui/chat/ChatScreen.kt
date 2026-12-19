@@ -62,6 +62,7 @@ fun ChatScreen(
     val debugPrompt by vm.debugPrompt.collectAsState()
     val breakdown by vm.contextBreakdown.collectAsState()
     val retrievalUsed by vm.retrievalUsed.collectAsState()
+    val summarizing by vm.summarizing.collectAsState()
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
 
@@ -100,7 +101,7 @@ fun ChatScreen(
         val color = character?.backgroundColor
         when {
             uri != null && java.io.File(uri).exists() -> {
-                val bmp = BitmapFactory.decodeFile(uri)?.asImageBitmap()
+                val bmp = com.rpchat.app.util.ImageDecode.decodeSampled(uri, 1280)?.asImageBitmap()
                 if (bmp != null) Modifier.paint(
                     androidx.compose.ui.graphics.painter.BitmapPainter(bmp),
                     contentScale = ContentScale.Crop
@@ -174,16 +175,15 @@ fun ChatScreen(
         }
     ) { padding ->
         val listState = rememberLazyListState()
-        fun scrollToBottom() {
+        // 挂起式滚动：由 LaunchedEffect 直接调用，新 token 到达时旧滚动被取消，不会堆积排队
+        val scrollToBottom: suspend () -> Unit = {
             val total = messages.size + if (streamingText.isNotEmpty()) 1 else 0
             if (total > 0) {
-                scope.launch {
-                    // scrollToItem(index) 默认只把该消息的「顶部」对齐视口顶部，
-                    // 长消息的底部会超出屏幕被输入框盖住；再向下滚到底，
-                    // 让最后一条消息的「底部」紧贴输入框顶部。
-                    listState.scrollToItem(total - 1)
-                    listState.scrollBy(100_000f)
-                }
+                // scrollToItem(index) 默认只把该消息的「顶部」对齐视口顶部，
+                // 长消息的底部会超出屏幕被输入框盖住；再向下滚到底，
+                // 让最后一条消息的「底部」紧贴输入框顶部。
+                listState.scrollToItem(total - 1)
+                listState.scrollBy(100_000f)
             }
         }
         LaunchedEffect(messages.size, streamingText) {
@@ -556,11 +556,15 @@ fun ChatScreen(
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    vm.summarizeInChat(summarizeReq, summarizeAppend) { result ->
-                        summarizeResult = result
+                TextButton(
+                    enabled = !summarizing,
+                    onClick = {
+                        summarizeResult = null
+                        vm.summarizeInChat(summarizeReq, summarizeAppend) { result ->
+                            summarizeResult = result
+                        }
                     }
-                }) { Text("开始总结") }
+                ) { Text(if (summarizing) "总结中…" else "开始总结") }
             },
             dismissButton = { TextButton(onClick = { showSummarize = false }) { Text("关闭") } }
         )

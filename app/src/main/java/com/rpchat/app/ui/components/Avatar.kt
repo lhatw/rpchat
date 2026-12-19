@@ -32,12 +32,11 @@ fun Avatar(
     size: Dp = 40.dp,
     modifier: Modifier = Modifier
 ) {
-    val bitmap = remember(imagePath) {
+    // 按显示尺寸的 2 倍降采样解码，避免大头像反复全尺寸解码
+    val reqPx = with(androidx.compose.ui.platform.LocalDensity.current) { (size * 2).roundToPx() }
+    val bitmap = remember(imagePath, reqPx) {
         if (imagePath.isNullOrBlank()) null
-        else try {
-            val f = File(imagePath)
-            if (f.exists()) BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
-        } catch (_: Exception) { null }
+        else com.rpchat.app.util.ImageDecode.decodeSampled(imagePath, reqPx)?.asImageBitmap()
     }
 
     val shape = CircleShape

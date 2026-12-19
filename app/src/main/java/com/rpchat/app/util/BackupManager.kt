@@ -1,17 +1,20 @@
 package com.rpchat.app.util
 
+import androidx.room.withTransaction
 import com.google.gson.GsonBuilder
 import com.rpchat.app.data.db.AppDatabase
-import com.rpchat.app.data.datastore.ApiConfigRepository
 import com.rpchat.app.data.db.CharacterEntity
 import com.rpchat.app.data.db.SessionEntity
 import com.rpchat.app.data.db.MessageEntity
 import com.rpchat.app.data.db.MemoryEntity
+import com.rpchat.app.data.db.PresetEntity
+import com.rpchat.app.data.db.SummaryEntity
+import com.rpchat.app.data.datastore.ApiConfigRepository
 import com.rpchat.app.data.model.ApiCategory
 import com.rpchat.app.data.model.ApiProfile
 import kotlinx.coroutines.flow.first
 
-/** 全量备份：角色 + 会话 + 消息 + API 配置，导出为单个 JSON */
+/** 全量备份：角色 + 会话 + 消息 + 记忆 + 摘要 + 预设 + API 配置，导出为单个 JSON */
 class BackupManager(
     private val db: AppDatabase,
     private val apiConfigRepo: ApiConfigRepository
@@ -25,7 +28,10 @@ class BackupManager(
         val sessions: List<SessionEntity> = emptyList(),
         val messages: List<MessageEntity> = emptyList(),
         val memories: List<MemoryEntity> = emptyList(),
-        val apiConfigs: List<ApiConfigCloud> = emptyList()
+        val apiConfigs: List<ApiConfigCloud> = emptyList(),
+        // v0.13 新增：旧备份文件没有这两个字段时按空列表处理
+        val summaries: List<SummaryEntity> = emptyList(),
+        val presets: List<PresetEntity> = emptyList()
     )
 
     /** API 配置以明文 Key 导出（备份文件用户自行保管） */
@@ -34,11 +40,18 @@ class BackupManager(
         val baseUrl: String,
         val apiKey: String,
         val model: String,
-        val category: String = com.rpchat.app.data.model.ApiCategory.CHAT,
-        val temperature: Float,
-        val topP: Float,
-        val maxTokens: Int,
-        val contextMessages: Int
+        val category: String = ApiCategory.CHAT,
+        val temperature: Float = 0.8f,
+        val topP: Float = 0.9f,
+        val maxTokens: Int = 2048,
+        val contextMessages: Int = 40,
+        val id: String = "",
+        val streamEnabled: Boolean = true,
+        val topK: Int? = null,
+        val presencePenalty: Float? = null,
+        val frequencyPenalty: Float? = null,
+        val repetitionPenalty: Float? = null,
+        val createdAt: Long = 0L
     )
 
     suspend fun export(): String {
@@ -47,7 +60,10 @@ class BackupManager(
             ApiConfigCloud(
                 name = it.name, baseUrl = it.baseUrl, apiKey = it.apiKey, model = it.model,
                 category = it.category, temperature = it.temperature, topP = it.topP,
-                maxTokens = it.maxTokens, contextMessages = it.contextMessages
+                maxTokens = it.maxTokens, contextMessages = it.contextMessages,
+                id = it.id, streamEnabled = it.streamEnabled, topK = it.topK,
+                presencePenalty = it.presencePenalty, frequencyPenalty = it.frequencyPenalty,
+                repetitionPenalty = it.repetitionPenalty, createdAt = it.createdAt
             )
         }
         return gson.toJson(
@@ -56,12 +72,14 @@ class BackupManager(
                 sessions = db.sessionDao().getAllOnce(),
                 messages = db.messageDao().getAllOnce(),
                 memories = db.memoryDao().getAllOnce(),
-                apiConfigs = configs
+                apiConfigs = configs,
+                summaries = db.summaryDao().getAllOnce(),
+                presets = db.presetDao().getAllOnce()
             )
         )
     }
 
-    /** 返回导入结果说明 */
+    /** 返回导入结果说明（数据恢复在事务内完成，失败自动回滚） */
     suspend fun import(json: String): Result<String> {
         return try {
             val data = gson.fromJson(json, BackupData::class.java)
@@ -69,28 +87,56 @@ class BackupManager(
             if (data.format != "rpchat-backup-v1") {
                 return Result.failure(Exception("不是支持的备份格式"))
             }
-            // 清空现有数据
-            db.messageDao().deleteAll()
-            db.memoryDao().deleteAll()
-            db.sessionDao().deleteAll()
-            db.characterDao().deleteAll()
-            // 恢复：角色用原 id 插入以保留与会话的外键关联
-            data.characters.forEach { db.characterDao().insert(it) }
-            data.sessions.forEach { db.sessionDao().insert(it) }
-            data.messages.forEach { db.messageDao().insert(it) }
-            data.memories.forEach { db.memoryDao().insert(it) }
-            // 恢复 API 配置（明文 Key 交由 repository 重新混淆存储）
+            // 重新生成 API 配置 id，并建立 旧id -> 新id 映射，供会话级引用重映射
+            val idMap = mutableMapOf<String, String>()
             val restoredProfiles = data.apiConfigs.map { c ->
+                val oldId = c.id
+                val newId = java.util.UUID.randomUUID().toString()
+                if (oldId.isNotBlank()) idMap[oldId] = newId
                 ApiProfile(
-                    id = java.util.UUID.randomUUID().toString(),
+                    id = newId,
                     name = c.name, baseUrl = c.baseUrl, apiKey = c.apiKey, model = c.model,
                     category = c.category.ifBlank { ApiCategory.CHAT },
                     temperature = c.temperature, topP = c.topP,
-                    maxTokens = c.maxTokens, contextMessages = c.contextMessages
+                    maxTokens = c.maxTokens, contextMessages = c.contextMessages,
+                    streamEnabled = c.streamEnabled, topK = c.topK,
+                    presencePenalty = c.presencePenalty, frequencyPenalty = c.frequencyPenalty,
+                    repetitionPenalty = c.repetitionPenalty,
+                    createdAt = if (c.createdAt > 0) c.createdAt else System.currentTimeMillis()
                 )
             }
+            fun remap(id: String?): String? = if (id.isNullOrBlank()) null else idMap[id]
+
+            db.withTransaction {
+                db.messageDao().deleteAll()
+                db.summaryDao().deleteAll()
+                db.memoryDao().deleteAll()
+                db.presetDao().deleteAll()
+                db.sessionDao().deleteAll()
+                db.characterDao().deleteAll()
+
+                data.characters.forEach { db.characterDao().insert(it) }
+                data.sessions.forEach { s ->
+                    db.sessionDao().insert(
+                        s.copy(
+                            overrideProfileId = remap(s.overrideProfileId),
+                            memoryProfileId = remap(s.memoryProfileId),
+                            embeddingProfileId = remap(s.embeddingProfileId),
+                            ttsProfileId = remap(s.ttsProfileId),
+                            imageProfileId = remap(s.imageProfileId)
+                        )
+                    )
+                }
+                data.messages.forEach { db.messageDao().insert(it) }
+                data.memories.forEach { db.memoryDao().insert(it) }
+                data.summaries.forEach { db.summaryDao().insert(it) }
+                data.presets.forEach { db.presetDao().insert(it) }
+            }
             if (restoredProfiles.isNotEmpty()) apiConfigRepo.replaceAll(restoredProfiles)
-            Result.success("已导入 ${data.characters.size} 个角色、${data.sessions.size} 个会话、${data.messages.size} 条消息、${data.memories.size} 条记忆、${restoredProfiles.size} 套 API 配置")
+            Result.success(
+                "已导入 ${data.characters.size} 个角色、${data.sessions.size} 个会话、${data.messages.size} 条消息、" +
+                    "${data.memories.size} 条记忆、${restoredProfiles.size} 套 API 配置"
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }

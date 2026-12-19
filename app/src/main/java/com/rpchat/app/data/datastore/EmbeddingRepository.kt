@@ -42,29 +42,44 @@ class EmbeddingRepository(
         return runCatching { gson.fromJson<Map<String, String>>(json, type) }.getOrDefault(emptyMap()).toMutableMap()
     }
 
-    /** 为记忆条目生成/更新向量（内容变了才重算） */
+    private fun cacheKey(profile: ApiProfile, memoryId: Long): String =
+        "${profile.model}|${profile.baseUrl.trimEnd('/')}|$memoryId"
+
+    private fun hashOf(profile: ApiProfile, content: String): String =
+        "${profile.model}|${content.hashCode()}"
+
+    /** 为记忆条目生成/更新向量（按模型隔离缓存，内容变了才重算；批量分批请求） */
     suspend fun ensureVectors(entries: List<MemoryEntity>, profile: ApiProfile): Result<Map<Long, List<Float>>> {
         if (entries.isEmpty()) return Result.success(emptyMap())
         val cache = cache()
         val hashes = hashes()
         val toCompute = entries.filter { entry ->
-            val key = entry.id.toString()
-            hashes[key] != entry.content.hashCode().toString() || cache[key] == null
+            val key = cacheKey(profile, entry.id)
+            hashes[key] != hashOf(profile, entry.content) || cache[key].isNullOrEmpty()
         }
         if (toCompute.isNotEmpty()) {
-            val result = modelGateway.embed(profile, toCompute.map { it.content })
-            if (result.isFailure) return Result.failure(result.exceptionOrNull() ?: Exception("embedding 失败"))
-            val vectors = result.getOrThrow()
-            toCompute.forEachIndexed { i, entry ->
-                cache[entry.id.toString()] = vectors.getOrNull(i) ?: emptyList()
-                hashes[entry.id.toString()] = entry.content.hashCode().toString()
+            // 分批请求，避免记忆条数过多时单次请求失败
+            for (batch in toCompute.chunked(64)) {
+                val result = modelGateway.embed(profile, batch.map { it.content })
+                if (result.isFailure) return Result.failure(result.exceptionOrNull() ?: Exception("embedding 失败"))
+                val vectors = result.getOrThrow()
+                if (vectors.size != batch.size) {
+                    return Result.failure(Exception("向量接口返回数量不匹配（${vectors.size}/${batch.size}）"))
+                }
+                batch.forEachIndexed { i, entry ->
+                    val key = cacheKey(profile, entry.id)
+                    cache[key] = vectors[i]
+                    hashes[key] = hashOf(profile, entry.content)
+                }
             }
             context.embeddingDataStore.edit { prefs ->
                 prefs[keyCache] = gson.toJson(cache)
                 prefs[keyHash] = gson.toJson(hashes)
             }
         }
-        return Result.success(entries.mapNotNull { e -> cache[e.id.toString()]?.let { e.id to it } }.toMap())
+        return Result.success(entries.mapNotNull { e ->
+            cache[cacheKey(profile, e.id)]?.takeIf { it.isNotEmpty() }?.let { e.id to it }
+        }.toMap())
     }
 
     /** 为查询文本生成向量 */

@@ -35,6 +35,9 @@ class CharacterViewModelForSessions(private val container: AppContainer) : ViewM
 
     fun delete(session: SessionEntity) = viewModelScope.launch {
         db.messageDao().deleteBySession(session.id)
+        db.summaryDao().deleteBySession(session.id)
+        db.memoryDao().deleteBySession(session.id)
+        db.presetDao().deleteByOwner(com.rpchat.app.data.model.PresetScope.SESSION, session.id)
         db.sessionDao().delete(session)
     }
 
