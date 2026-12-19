@@ -115,6 +115,8 @@ fun ChatScreen(
         Box(Modifier.matchParentSize().then(bgModifier))
         Scaffold(
             containerColor = Color.Transparent,
+            // 只预留顶部状态栏；底部不预留系统导航栏，让输入区背景铺到屏幕底，避免空隙露背景图
+            contentWindowInsets = WindowInsets.statusBars,
             topBar = {
             TopAppBar(
                 // 系统已为状态栏留位，避免 TopAppBar 再叠加一次导致顶部大片空白
@@ -184,10 +186,9 @@ fun ChatScreen(
             scrollToBottom()
         }
 
-        // adjustNothing 下窗口不随键盘变化，用显式 bottom padding 把输入区精确顶到键盘上方，
-        // 不依赖 imePadding，避免与 adjustResize 双重扣除产生空隙。
-        val imeBottomDp = with(density) { imeBottom.toDp() }
-        Column(Modifier.padding(padding).fillMaxSize().padding(bottom = imeBottomDp)) {
+        // 注意：不在 Column 上加 bottom padding（那会让空白区露出背景图）。
+        // 键盘适配交给输入区 Row 自身的 imePadding + 外层 surface 背景。
+        Column(Modifier.padding(padding).fillMaxSize()) {
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
@@ -313,15 +314,22 @@ fun ChatScreen(
                 }
             }
 
-            HorizontalDivider(thickness = 1.dp)
-            Row(
+            // 输入区整块用 surface 背景 + imePadding：background 写在外层，
+            // 使键盘弹起时撑出的整块区域都是输入区底色，不会露出角色背景图形成空隙。
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.Bottom
+                    .imePadding()
             ) {
-                OutlinedTextField(
+                HorizontalDivider(thickness = 1.dp)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    OutlinedTextField(
                     value = input,
                     onValueChange = { input = it; commandSelected = -1 },
                     modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
@@ -364,6 +372,7 @@ fun ChatScreen(
             }
         }
         }
+    }
     }
 
     errorText?.let { msg ->
