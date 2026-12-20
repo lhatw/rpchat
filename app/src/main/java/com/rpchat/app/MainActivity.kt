@@ -3,16 +3,26 @@ package com.rpchat.app
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
+import com.rpchat.app.R
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -37,6 +47,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         CrashHandler.install(this)
         val container = AppContainer(this)
+        // 仅冷启动（非重建）展示封面预加载页
+        val showSplashOnLaunch = savedInstanceState == null
         setContent {
             val settingsVm: SettingsViewModel = viewModel(factory = SettingsViewModel.Factory(container))
             val settings by settingsVm.settings.collectAsState()
@@ -44,6 +56,14 @@ class MainActivity : ComponentActivity() {
             var developerMode by remember { mutableStateOf(settings.developerMode) }
             LaunchedEffect(settings.themeMode) { themeMode = settings.themeMode }
             LaunchedEffect(settings.developerMode) { developerMode = settings.developerMode }
+
+            var splashVisible by remember { mutableStateOf(showSplashOnLaunch) }
+            LaunchedEffect(Unit) {
+                if (showSplashOnLaunch) {
+                    delay(1500)
+                    splashVisible = false
+                }
+            }
 
             RPChatTheme(
                 themeMode = themeMode,
@@ -54,13 +74,41 @@ class MainActivity : ComponentActivity() {
                 bubbleAlpha = settings.bubbleAlpha,
                 chatFont = settings.chatFont
             ) {
-                AppNavigation(
-                    container = container,
-                    developerMode = developerMode,
-                    onThemeChanged = { themeMode = it }
-                )
+                Box(Modifier.fillMaxSize()) {
+                    AppNavigation(
+                        container = container,
+                        developerMode = developerMode,
+                        onThemeChanged = { themeMode = it }
+                    )
+                    // 封面预加载页：全屏封面图 + 淡出，主界面在其下已提前渲染
+                    AnimatedVisibility(
+                        visible = splashVisible,
+                        enter = androidx.compose.animation.EnterTransition.None,
+                        exit = fadeOut(tween(450))
+                    ) {
+                        SplashCover()
+                    }
+                }
             }
         }
+    }
+}
+
+/** 应用封面（预加载页面）：全屏铺满的插画 */
+@Composable
+private fun SplashCover() {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xFFFAD4DE)),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.splash_cover),
+            contentDescription = "千桃启动封面",
+            modifier = Modifier.fillMaxSize(),
+            contentScale = ContentScale.Crop
+        )
     }
 }
 
