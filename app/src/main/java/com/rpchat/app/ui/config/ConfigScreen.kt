@@ -1,34 +1,41 @@
 package com.rpchat.app.ui.config
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.rpchat.app.AppContainer
 import com.rpchat.app.data.model.ApiCategory
 import com.rpchat.app.data.model.ApiProfile
-import com.rpchat.app.AppContainer
-import com.rpchat.app.ui.components.SliderField
+import com.rpchat.app.ui.components.*
+import com.rpchat.app.ui.theme.LocalAesthetic
 import kotlinx.coroutines.launch
-import java.util.UUID
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
     val vm: ConfigViewModel = viewModel(factory = ConfigViewModel.Factory(container))
     val state by vm.state.collectAsState()
     val scope = rememberCoroutineScope()
+    val c = LocalAesthetic.current
 
     // 测试反馈改为各卡片内显示（见 ConfigCard），避免全局 Snackbar 被列表遮挡
     var deleteTargetId by remember { mutableStateOf<String?>(null) }
@@ -40,45 +47,45 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
         }.filterValues { it.isNotEmpty() }
     }
 
-    Scaffold(
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = { TopAppBar(title = { Text("API 配置") }) },
-        floatingActionButton = {
-            FloatingActionButton(onClick = { onEditProfile("new") }) {
-                Icon(Icons.Filled.Add, "新增配置")
-            }
-        }
-    ) { padding ->
-        Column(modifier = Modifier.padding(padding).fillMaxSize()) {
-            Text(
-                "仅本机测试使用 · 配置保存在本地，API Key 混淆存储",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+    AestheticPage {
+        Column(Modifier.fillMaxSize()) {
+            PageHeader(title = "API 配置", subtitle = "仅存本机 · API Key 混淆保存")
             if (state.profiles.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Filled.CloudOff, null, modifier = Modifier.size(64.dp), tint = MaterialTheme.colorScheme.outline)
-                        Spacer(Modifier.height(12.dp))
-                        Text("还没有 API 配置", style = MaterialTheme.typography.titleMedium)
-                        Text("点右下角 + 添加你的第一个配置", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    EmptyState(
+                        icon = Icons.Filled.CloudOff,
+                        title = "还没有 API 配置",
+                        subtitle = "添加你的第一个 AI 连接",
+                        actionText = "新增配置"
+                    ) { onEditProfile("new") }
                 }
             } else {
                 LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = 20.dp, end = 20.dp, top = 4.dp,
+                        bottom = bottomBarSpacer() + 84.dp
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     grouped.forEach { (category, profiles) ->
                         item(key = "header_$category") {
-                            Text(
-                                "$category（${profiles.size}）",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.padding(vertical = 6.dp)
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    Modifier.size(8.dp).clip(CircleShape).background(c.primary)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    category,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = c.ink
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                PillTag("${profiles.size}")
+                            }
                         }
                         items(profiles, key = { it.id }) { profile ->
                             ConfigCard(
@@ -100,23 +107,43 @@ fun ConfigScreen(container: AppContainer, onEditProfile: (String) -> Unit) {
                 }
             }
         }
-    }
 
-    deleteTargetId?.let { id ->
-        val target = state.profiles.firstOrNull { it.id == id }
-        AlertDialog(
-            onDismissRequest = { deleteTargetId = null },
-            title = { Text("删除 API 配置") },
-            text = { Text("确定删除配置「${target?.name ?: ""}」吗？删除后不可恢复。") },
-            confirmButton = {
-                TextButton(onClick = {
+        if (state.profiles.isNotEmpty()) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 96.dp)
+            ) {
+                PeachButton(
+                    text = "新增配置",
+                    onClick = { onEditProfile("new") },
+                    icon = Icons.Filled.Add
+                )
+            }
+        }
+
+        deleteTargetId?.let { id ->
+            val target = state.profiles.firstOrNull { it.id == id }
+            AestheticConfirmDialog(
+                title = "删除 API 配置",
+                message = "确定删除配置「${target?.name ?: ""}」吗？删除后不可恢复。",
+                confirmText = "删除",
+                onConfirm = {
                     vm.deleteProfile(id)
                     deleteTargetId = null
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleteTargetId = null }) { Text("取消") } }
-        )
+                },
+                onDismiss = { deleteTargetId = null }
+            )
+        }
     }
+}
+
+private fun categoryIcon(category: String): ImageVector = when (category) {
+    ApiCategory.EMBEDDING -> Icons.Filled.BlurOn
+    ApiCategory.TTS -> Icons.Filled.RecordVoiceOver
+    ApiCategory.IMAGE -> Icons.Filled.Image
+    else -> Icons.Filled.ChatBubbleOutline
 }
 
 @Composable
@@ -129,64 +156,134 @@ private fun ConfigCard(
     onDelete: () -> Unit,
     onTest: (onResult: (String, Boolean) -> Unit) -> Unit
 ) {
+    val c = LocalAesthetic.current
     var expanded by remember { mutableStateOf(false) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
-    Card(
-        modifier = Modifier.fillMaxWidth().clickable { expanded = !expanded },
-        colors = CardDefaults.cardColors(
-            containerColor = if (isActive) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.surfaceVariant
-        )
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Filled.Api, null)
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(profile.name, style = MaterialTheme.typography.titleMedium)
-                    Text(profile.model, style = MaterialTheme.typography.bodySmall)
-                }
-                if (isActive) {
-                    AssistChip(onClick = {}, label = { Text("使用中") }, leadingIcon = { Icon(Icons.Filled.Check, null, modifier = Modifier.size(14.dp)) })
-                }
-                IconButton(onClick = { expanded = !expanded }) {
-                    Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
-                }
+
+    GlassCard(onClick = { expanded = !expanded }) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(15.dp))
+                    .background(c.primarySoft),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(categoryIcon(profile.category), null, Modifier.size(22.dp), tint = c.primaryDeep)
             }
-            if (expanded) {
-                Spacer(Modifier.height(8.dp))
-                InfoRow("Base URL", profile.baseUrl)
-                InfoRow("模型", profile.model)
-                InfoRow("API Key", profile.maskedKey())
-                InfoRow("参数", "temp=${profile.temperature} · top_p=${profile.topP} · max=${profile.maxTokens} · 上下文=${profile.contextMessages}条")
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (!isActive) Button(onClick = onActivate, modifier = Modifier.weight(1f)) { Text("设为默认") }
-                    OutlinedButton(
-                        onClick = {
-                            testing = true
-                            testResult = null
-                            onTest { msg, ok -> testResult = msg to ok; testing = false }
-                        },
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        profile.name,
+                        style = TextStyle(
+                            fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold,
+                            fontSize = 17.sp, lineHeight = 24.sp, letterSpacing = 0.2.sp
+                        ),
+                        color = c.ink,
+                        modifier = Modifier.weight(1f, fill = false),
+                        maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    if (isActive) {
+                        Spacer(Modifier.width(6.dp))
+                        PillTag("使用中", icon = Icons.Filled.Check)
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    profile.model.ifBlank { "未设置模型" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = c.inkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (expanded) "收起" else "展开",
+                tint = c.inkFaint, modifier = Modifier.size(22.dp)
+            )
+        }
+
+        if (expanded) {
+            Spacer(Modifier.height(12.dp))
+            HairDivider()
+            Spacer(Modifier.height(12.dp))
+            InfoRow("Base URL", profile.baseUrl)
+            InfoRow("模型", profile.model)
+            InfoRow("API Key", profile.maskedKey())
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PillTag("temp ${"%.2f".format(java.util.Locale.US, profile.temperature)}")
+                PillTag("top_p ${"%.2f".format(java.util.Locale.US, profile.topP)}")
+                PillTag("max ${profile.maxTokens}")
+                PillTag("上下文 ${profile.contextMessages} 条")
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (!isActive) {
+                    PeachGhostButton(
+                        text = "设为默认",
+                        onClick = onActivate,
                         modifier = Modifier.weight(1f),
-                        enabled = !testing
-                    ) { Text(if (testing) "测试中…" else "测试连接") }
-                    IconButton(onClick = onEdit) { Icon(Icons.Filled.Edit, "编辑") }
-                    IconButton(onClick = onDuplicate) { Icon(Icons.Filled.ContentCopy, "复制") }
-                    IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "删除") }
+                        height = 44.dp
+                    )
                 }
-                if (testing) {
-                    LinearProgressIndicator(Modifier.fillMaxWidth().height(4.dp))
-                }
-                testResult?.let { (msg, ok) ->
+                PeachButton(
+                    text = if (testing) "测试中…" else "测试连接",
+                    onClick = {
+                        testing = true
+                        testResult = null
+                        onTest { msg, ok -> testResult = msg to ok; testing = false }
+                    },
+                    enabled = !testing,
+                    loading = testing,
+                    modifier = Modifier.weight(1f),
+                    height = 44.dp
+                )
+            }
+            if (testing) {
+                Spacer(Modifier.height(10.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = c.primary, trackColor = c.outline
+                )
+            }
+            testResult?.let { (msg, ok) ->
+                Spacer(Modifier.height(10.dp))
+                val tone = if (ok) c.success else c.error
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(tone.copy(alpha = 0.12f))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        if (ok) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+                        null, Modifier.size(16.dp), tint = tone
+                    )
+                    Spacer(Modifier.width(7.dp))
                     Text(
                         msg,
                         style = MaterialTheme.typography.bodySmall,
-                        color = if (ok) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(top = 4.dp)
+                        color = if (ok) c.ink else c.error,
+                        modifier = Modifier.weight(1f)
                     )
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                PeachGhostButton("编辑", onEdit, icon = Icons.Filled.Edit, height = 34.dp)
+                PeachGhostButton("复制", onDuplicate, icon = Icons.Filled.ContentCopy, height = 34.dp)
+                PeachGhostButton("删除", onDelete, icon = Icons.Filled.Delete, tint = c.error, height = 34.dp)
             }
         }
     }
@@ -194,156 +291,19 @@ private fun ConfigCard(
 
 @Composable
 private fun InfoRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
-        Text("$label：", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+    val c = LocalAesthetic.current
+    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall,
+            color = c.inkFaint,
+            modifier = Modifier.width(76.dp)
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            color = c.ink,
+            modifier = Modifier.weight(1f)
+        )
     }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ConfigEditorDialog(
-    container: AppContainer,
-    initial: ApiProfile?,
-    showKeyPlain: Boolean,
-    onDismiss: () -> Unit,
-    onSave: (ApiProfile) -> Unit
-) {
-    var name by remember { mutableStateOf(initial?.name ?: "") }
-    var category by remember { mutableStateOf(initial?.category ?: ApiCategory.CHAT) }
-    var categoryExpanded by remember { mutableStateOf(false) }
-    var baseUrl by remember { mutableStateOf(initial?.baseUrl ?: "") }
-    var apiKey by remember { mutableStateOf(initial?.apiKey ?: "") }
-    var model by remember { mutableStateOf(initial?.model ?: "") }
-    var temperature by remember { mutableStateOf((initial?.temperature ?: 0.8f).toString()) }
-    var topP by remember { mutableStateOf((initial?.topP ?: 0.9f).toString()) }
-    var maxTokens by remember { mutableStateOf((initial?.maxTokens ?: 2048).toString()) }
-    var contextMessages by remember { mutableStateOf((initial?.contextMessages ?: 40).toString()) }
-    var keyVisible by remember { mutableStateOf(showKeyPlain) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
-    var modelsExpanded by remember { mutableStateOf(false) }
-    var fetchingModels by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "新增 API 配置" else "编辑 API 配置") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Field("配置名称", name) { name = it }
-                ExposedDropdownMenuBox(expanded = categoryExpanded, onExpandedChange = { categoryExpanded = it }) {
-                    OutlinedTextField(
-                        value = category, onValueChange = {}, readOnly = true,
-                        label = { Text("配置分类") },
-                        trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(categoryExpanded) },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    ExposedDropdownMenu(expanded = categoryExpanded, onDismissRequest = { categoryExpanded = false }) {
-                        ApiCategory.ALL.forEach { cat ->
-                            DropdownMenuItem(
-                                text = { Text(cat) },
-                                onClick = { category = cat; categoryExpanded = false }
-                            )
-                        }
-                    }
-                }
-                Field("Base URL（到 /v1 为止）", baseUrl) { baseUrl = it }
-                OutlinedTextField(
-                    value = apiKey, onValueChange = { apiKey = it },
-                    label = { Text("API Key") }, modifier = Modifier.fillMaxWidth(),
-                    visualTransformation = if (keyVisible) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { keyVisible = !keyVisible }) {
-                            Icon(if (keyVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, null)
-                        }
-                    }
-                )
-                ExposedDropdownMenuBox(expanded = modelsExpanded, onExpandedChange = { modelsExpanded = it }) {
-                    OutlinedTextField(
-                        value = model, onValueChange = { model = it },
-                        label = { Text("模型名") }, singleLine = true,
-                        trailingIcon = {
-                            if (fetchedModels.isNotEmpty()) ExposedDropdownMenuDefaults.TrailingIcon(modelsExpanded)
-                        },
-                        modifier = Modifier.menuAnchor().fillMaxWidth()
-                    )
-                    if (fetchedModels.isNotEmpty()) {
-                        ExposedDropdownMenu(expanded = modelsExpanded, onDismissRequest = { modelsExpanded = false }) {
-                            fetchedModels.forEach { m ->
-                                DropdownMenuItem(text = { Text(m) }, onClick = { model = m; modelsExpanded = false })
-                            }
-                        }
-                    }
-                }
-                OutlinedButton(
-                    onClick = {
-                        fetchingModels = true
-                        error = null
-                        scope.launch {
-                            val probe = ApiProfile(
-                                id = initial?.id ?: "probe",
-                                name = name, baseUrl = baseUrl, apiKey = apiKey, model = model,
-                                category = ApiCategory.CHAT
-                            )
-                            val r = container.modelGateway.fetchModels(probe)
-                            r.fold(
-                                onSuccess = { models ->
-                                    fetchedModels = models
-                                    if (model.isBlank() && models.isNotEmpty()) model = models.first()
-                                    modelsExpanded = models.isNotEmpty()
-                                },
-                                onFailure = { error = "拉取模型失败：${it.message}" }
-                            )
-                            fetchingModels = false
-                        }
-                    },
-                    enabled = baseUrl.isNotBlank() && !fetchingModels,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text(if (fetchingModels) "拉取中…" else "拉取模型列表") }
-                SliderField("temperature", temperature, (temperature.toFloatOrNull() ?: 0.8f), 0f..2f, 40,
-                    { temperature = it.toString() }, { temperature = it })
-                SliderField("top_p", topP, (topP.toFloatOrNull() ?: 0.9f), 0f..1f, 40,
-                    { topP = it.toString() }, { topP = it })
-                SliderField("max_tokens", maxTokens, (maxTokens.toIntOrNull() ?: 2048).toFloat(), 128f..32768f, 40,
-                    { maxTokens = it.toInt().toString() }, { maxTokens = it })
-                SliderField("上下文条数", contextMessages, (contextMessages.toIntOrNull() ?: 40).toFloat(), 4f..200f, 49,
-                    { contextMessages = it.toInt().toString() }, { contextMessages = it })
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (name.isBlank() || baseUrl.isBlank() || model.isBlank()) {
-                    error = "名称、Base URL、模型名必填"
-                    return@TextButton
-                }
-                val profile = ApiProfile(
-                    id = initial?.id ?: UUID.randomUUID().toString(),
-                    name = name.trim(),
-                    baseUrl = baseUrl.trim(),
-                    apiKey = apiKey.trim(),
-                    model = model.trim(),
-                    category = category,
-                    temperature = temperature.toFloatOrNull() ?: 0.8f,
-                    topP = topP.toFloatOrNull() ?: 0.9f,
-                    maxTokens = maxTokens.toIntOrNull() ?: 2048,
-                    contextMessages = contextMessages.toIntOrNull() ?: 40,
-                    createdAt = initial?.createdAt ?: System.currentTimeMillis()
-                )
-                onSave(profile)
-            }) { Text("保存") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } }
-    )
-}
-
-@Composable
-private fun Field(label: String, value: String, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
-    OutlinedTextField(
-        value = value, onValueChange = onChange,
-        label = { Text(label) }, modifier = Modifier.fillMaxWidth(),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
-        singleLine = true
-    )
 }

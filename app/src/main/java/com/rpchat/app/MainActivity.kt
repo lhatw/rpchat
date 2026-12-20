@@ -4,11 +4,18 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -16,11 +23,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.rpchat.app.ui.theme.LocalAesthetic
 import kotlinx.coroutines.delay
 import com.rpchat.app.R
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -113,7 +124,7 @@ private fun SplashCover() {
 }
 
 sealed class Screen(val route: String, val label: String, val icon: ImageVector) {
-    object Characters : Screen("characters", "角色", Icons.Filled.Person)
+    object Characters : Screen("characters", "角色", Icons.Filled.Favorite)
     object Config : Screen("config", "配置", Icons.Filled.Api)
     object Settings : Screen("settings", "设置", Icons.Filled.Settings)
 }
@@ -140,32 +151,17 @@ private fun AppNavigation(
         }
     }
 
-    // 外层 Scaffold 必须透明且不预留任何系统栏 inset：
-    // 否则它会用 surface（白色）盖住状态栏/导航栏，并且把 NavHost 整体顶离状态栏、底离导航栏，
-    // 导致聊天页背景铺不到状态栏背后（状态栏发白）、键盘弹起时底部多出一段导航栏高度的空隙。
-    // 各页面自己的 Scaffold/TopAppBar 已负责状态栏，底部 Tab 栏由 NavigationBar 自己处理导航栏 inset。
-    Scaffold(
-        containerColor = Color.Transparent,
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        bottomBar = {
-            if (showBottomBar) {
-                NavigationBar {
-                    bottomScreens.forEach { screen ->
-                        NavigationBarItem(
-                            icon = { Icon(screen.icon, contentDescription = screen.label) },
-                            label = { Text(screen.label) },
-                            selected = currentDestination?.hierarchy?.any { it.route == screen.route } == true,
-                            onClick = { navigateToTab(screen.route) }
-                        )
-                    }
-                }
-            }
-        }
-    ) { padding ->
+    val selectedTabRoute = bottomScreens.firstOrNull { screen ->
+        currentDestination?.hierarchy?.any { it.route == screen.route } == true
+    }?.route
+
+    // 外层不再使用 Scaffold：页面铺满全屏（背景延伸到状态栏/导航栏背后），
+    // 底部导航以悬浮玻璃胶囊覆盖在页面上方；Tab 页自行在滚动内容底部留出导航栏高度。
+    Box(Modifier.fillMaxSize()) {
         NavHost(
             navController = navController,
             startDestination = Screen.Characters.route,
-            modifier = Modifier.padding(padding)
+            modifier = Modifier.fillMaxSize()
         ) {
             composable(Screen.Characters.route) {
                 CharacterScreen(
@@ -269,6 +265,88 @@ private fun AppNavigation(
                     characterName = name,
                     onBack = { navController.popBackStack() }
                 )
+            }
+        }
+        AnimatedVisibility(
+            visible = showBottomBar,
+            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(220)) + slideInVertically(tween(280)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 2 }
+        ) {
+            PeachBottomBar(
+                screens = bottomScreens,
+                selectedRoute = selectedTabRoute,
+                onSelect = { navigateToTab(it.route) }
+            )
+        }
+    }
+}
+
+/** 唯美底部导航：悬浮玻璃胶囊，选中项为桃粉胶囊 */
+@Composable
+private fun PeachBottomBar(
+    screens: List<Screen>,
+    selectedRoute: String?,
+    onSelect: (Screen) -> Unit
+) {
+    val c = LocalAesthetic.current
+    val barShape = RoundedCornerShape(31.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(62.dp)
+                .then(
+                    if (!c.isDark) Modifier.shadow(
+                        12.dp, barShape, clip = false,
+                        ambientColor = c.primary.copy(alpha = 0.18f),
+                        spotColor = c.primary.copy(alpha = 0.24f)
+                    ) else Modifier
+                )
+                .clip(barShape)
+                .background(c.surface.copy(alpha = if (c.isDark) 0.88f else 0.9f))
+                .border(
+                    1.dp,
+                    if (c.isDark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.9f),
+                    barShape
+                )
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            screens.forEach { screen ->
+                val selected = selectedRoute == screen.route
+                val bg by animateColorAsState(
+                    if (selected) c.primary else Color.Transparent, label = "navItemBg"
+                )
+                val fg by animateColorAsState(
+                    if (selected) c.onPrimary else c.inkSoft, label = "navItemFg"
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(25.dp))
+                        .background(bg)
+                        .clickable { onSelect(screen) }
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(screen.icon, contentDescription = screen.label, modifier = Modifier.size(20.dp), tint = fg)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        screen.label,
+                        color = fg,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                        )
+                    )
+                }
             }
         }
     }

@@ -159,9 +159,12 @@ fun RPChatTheme(
             chatFont = chatFont
         )
     }
+    // 唯美页面色板：默认「桃色晨雾」，用户自选主题色时只替换主色系；聊天页仍使用上方 MaterialTheme
+    val aesthetic = remember(darkTheme, themePrimary) { aestheticColors(darkTheme, themePrimary) }
     CompositionLocalProvider(
         LocalDensity provides density,
-        LocalAppearance provides appearance
+        LocalAppearance provides appearance,
+        LocalAesthetic provides aesthetic
     ) {
         MaterialTheme(colorScheme = colorScheme, content = content)
     }

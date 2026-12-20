@@ -7,7 +7,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val appVersionName = "0.15.0"
+val appVersionName = "0.16.0"
 
 android {
     namespace = "com.rpchat.app"
@@ -17,7 +17,7 @@ android {
         applicationId = "com.rpchat.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
+        versionCode = 29
         versionName = appVersionName
         vectorDrawables { useSupportLibrary = true }
     }
