@@ -20,14 +20,15 @@ object CharacterState {
 
     // 注意：Android ICU 正则要求花括号成对转义，未转义的 `}` 会在首次加载时抛 PatternSyntaxException
     private val blockRegex = Regex(
-        """<state>\s*(.*?)\s*</state>""",
+        """<(?:state|状态)>\s*(.*?)\s*</(?:state|状态)>""",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
-    private val openTagRegex = Regex("""<state>""", RegexOption.IGNORE_CASE)
+    private val openTagRegex = Regex("""<(?:state|状态)>""", RegexOption.IGNORE_CASE)
     private val fenceRegex = Regex("""```(?:json|state)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE)
     private val jsonObjectRegex = Regex("""\{[^{}]*\}""")
     private val trailingCommaRegex = Regex(""",(\s*[}\]])""")
     private val bareKeyRegex = Regex("""([{,]\s*)([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)(\s*:)""")
+    private val numericTextRegex = Regex("""^\s*([0-9]{1,3}(?:\.[0-9]+)?)\s*(?:/\s*100|%)?\s*$""")
 
     data class Item(val text: String, val number: Float? = null)
 
@@ -137,6 +138,23 @@ object CharacterState {
         return raw to null
     }
 
+    /**
+     * 供独立提取调用使用：从模型仅返回的文本里找出状态 JSON 对象（必须包含声明的字段）。
+     * 忽略正文中的普通文字；解析宽松（代码块/单引号/尾逗号/裸键名）。
+     */
+    fun extractStateJson(text: String, fieldList: List<String>): JsonObject? {
+        parseJsonObjectLoose(text)?.let { if (hasAnyField(it, fieldList)) return it }
+        fenceRegex.findAll(text).toList().asReversed().forEach { fm ->
+            val obj = parseJsonObjectLoose(fm.groupValues[1])
+            if (obj != null && hasAnyField(obj, fieldList)) return obj
+        }
+        jsonObjectRegex.findAll(text).toList().asReversed().forEach { jm ->
+            val obj = parseJsonObjectLoose(jm.value)
+            if (obj != null && hasAnyField(obj, fieldList)) return obj
+        }
+        return null
+    }
+
     private fun String.removeTrailingFence(): String =
         this.lineSequence()
             .filterNot { line ->
@@ -146,16 +164,24 @@ object CharacterState {
             .joinToString("\n")
             .trimEnd()
 
-    /** 流式展示用：隐藏已经输出或正在输出的状态块，避免状态 JSON 出现在气泡中间 */
+    /**
+     * 流式展示用：隐藏已经输出或正在输出的状态块，避免状态 JSON 出现在气泡中间。
+     * 只处理 <state> 标签/代码围栏，绝不裁剪普通正文（含用户自己提示词生成的 时间/地点 等行）。
+     */
     fun stripForDisplay(raw: String): String {
         var out = blockRegex.replace(raw, "")
         val open = openTagRegex.find(out)
         if (open != null) out = out.substring(0, open.range.first)
-        // 隐藏末尾未闭合的 ``` 围栏（模型常把 JSON 放代码块里）
+        // 仅在 <state> 标签已出现时，才隐藏其后未闭合/未解析的 ``` 围栏；正文开头的代码块不动
         val lastFence = out.lastIndexOf("```")
         if (lastFence >= 0) {
             val tail = out.substring(lastFence)
-            if (!tail.contains("\n```") && tail.length < 600) out = out.substring(0, lastFence)
+            val stateGone = out.lastIndexOf("<state>", ignoreCase = true) >= 0 ||
+                out.lastIndexOf("</state>", ignoreCase = true) >= 0 ||
+                out.lastIndexOf("<状态>", ignoreCase = true) >= 0
+            if (!tail.contains("\n```") && tail.length < 600 && stateGone) {
+                out = out.substring(0, lastFence)
+            }
         }
         return out.trimEnd()
     }
@@ -194,7 +220,13 @@ object CharacterState {
                 val number = if (d in 0.0..100.0) d.toFloat() else null
                 return Item(text, number)
             }
-            return Item(p.asString)
+            val s = p.asString
+            // 纯文本状态值里的数字（如 "70"、"70/100"）也按数值字段处理，方便显示进度条
+            numericTextRegex.matchEntire(s)?.let { m ->
+                val d = m.groupValues[1].toFloatOrNull()
+                if (d != null && d in 0f..100f) return Item(m.groupValues[1], d)
+            }
+            return Item(s)
         }
         return Item(el.toString())
     }

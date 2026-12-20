@@ -22,6 +22,8 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class ChatViewModel(
@@ -32,6 +34,7 @@ class ChatViewModel(
     private val db = container.database
     private var generateJob: Job? = null
     private var summarizeRunning = false
+    private val stateExtractMutex = Mutex()
 
     val session: StateFlow<SessionEntity?> = db.sessionDao().getByIdFlow(sessionId)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
@@ -428,18 +431,79 @@ class ChatViewModel(
     /**
      * 解析模型回复末尾的 <state>{...}</state> 状态块：
      * 标签及其中 JSON 从正文剥离（不展示/不落库），字段值合并进会话当前状态并持久化。
-     * 未开启状态面板或没有合法状态块时原样返回（仅清理被截断的未闭合标签）。
+     * 未开启状态面板时原样返回；若模型未按格式输出状态块，则不阻塞消息，后台用一次轻量提取调用补录状态。
      */
-    private suspend fun applyStateUpdate(raw: String): String {
+    private suspend fun applyStateUpdate(raw: String, profile: ApiProfile): String {
         val s = db.sessionDao().getById(sessionId) ?: return raw
         if (!s.stateEnabled) return raw
         val fields = CharacterState.fields(s.stateSchema)
         val (clean, updates) = CharacterState.parseBlock(raw, fields)
         if (updates != null) {
-            val merged = CharacterState.merge(s.stateJson, updates, fields)
-            if (merged != s.stateJson) db.sessionDao().setStateJson(sessionId, merged)
+            persistStateUpdate(s, fields, updates)
+        } else if (clean.isNotBlank()) {
+            // 模型没按格式附带状态块（例如被角色卡/自带提示词的输出格式带偏）：后台自动提取
+            viewModelScope.launch {
+                extractStateFromReply(s.stateSchema, clean, profile)
+            }
         }
         return clean
+    }
+
+    private suspend fun persistStateUpdate(s: SessionEntity, fields: List<String>, updates: com.google.gson.JsonObject) {
+        // 模型实际输出的状态字段若不在定义里，自动追加到字段定义中，避免解析出来却展示不了
+        val newKeys = updates.keySet().filter { key -> fields.none { it.equals(key, ignoreCase = true) } }
+            .filter { it.isNotBlank() && it.length <= 12 }
+            .take(8)
+        val effectiveFields = fields + newKeys
+        if (newKeys.isNotEmpty()) {
+            db.sessionDao().updateStateConfig(sessionId, s.stateEnabled, CharacterState.encodeFields(effectiveFields))
+        }
+        val merged = CharacterState.merge(s.stateJson, updates, effectiveFields)
+        if (merged != s.stateJson) db.sessionDao().setStateJson(sessionId, merged)
+    }
+
+    /**
+     * 兜底状态提取：主回复里没有 <state> 块时，用一次独立的非流式调用让模型只输出状态 JSON。
+     * 优先使用会话的「记忆助手 API」，未配置则用当前对话 API；失败/非法内容静默忽略，不影响聊天。
+     */
+    private suspend fun extractStateFromReply(schema: String, reply: String, chatProfile: ApiProfile) {
+        stateExtractMutex.withLock {
+            try {
+                val latest = db.sessionDao().getById(sessionId) ?: return
+                if (!latest.stateEnabled) return
+                val fields = CharacterState.fields(schema)
+                val allState = container.apiConfigRepo.state.first()
+                val extractProfile = latest.memoryProfileId
+                    ?.let { id -> allState.profiles.firstOrNull { it.id == id } }
+                    ?: chatProfile
+                val sys = "你是角色扮演对话的状态提取助手。只输出一个 JSON 对象，不要输出解释、标点或代码块。"
+                val question = buildString {
+                    appendLine("需要提取的状态字段：${fields.joinToString("、")}")
+                    appendLine("当前已记录的状态：${latest.stateJson.ifBlank { "{}" }}")
+                    appendLine("请从下面这段角色回复中提取这些字段的最新值；回复里没提到或没有变化的字段可以省略，数值字段直接输出数字。")
+                    appendLine("只输出 JSON 对象，键名必须是：${fields.joinToString("、")}")
+                    appendLine("角色回复：")
+                    append(reply.take(6000))
+                }
+                val result = container.modelGateway.askOnce(
+                    extractProfile.copy(
+                        temperature = 0.2f,
+                        maxTokens = extractProfile.maxTokens.coerceIn(64, 800)
+                    ),
+                    sys,
+                    question
+                )
+                if (result.error != null || result.content.isBlank()) return
+                val updates = CharacterState.extractStateJson(result.content, fields) ?: return
+                val fresh = db.sessionDao().getById(sessionId) ?: return
+                if (!fresh.stateEnabled) return
+                persistStateUpdate(fresh, CharacterState.fields(fresh.stateSchema).ifEmpty { fields }, updates)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 静默失败，不影响正常聊天
+            }
+        }
     }
 
     /** 普通流式生成 */
@@ -468,7 +532,7 @@ class ChatViewModel(
                 withContext(NonCancellable) {
                     if (!failed && sb.isNotBlank()) {
                         // 状态面板：剥离 <state> 块并更新会话状态后再落库
-                        val clean = applyStateUpdate(sb.toString())
+                        val clean = applyStateUpdate(sb.toString(), profile)
                         if (clean.isNotBlank()) {
                             db.messageDao().insert(
                                 MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = clean)
@@ -538,7 +602,7 @@ class ChatViewModel(
                     if (finalAnswer.isBlank()) {
                         _error.send("模型未返回内容")
                     } else {
-                        val clean = applyStateUpdate(finalAnswer)
+                        val clean = applyStateUpdate(finalAnswer, profile)
                         if (clean.isNotBlank()) {
                             db.messageDao().insert(
                                 MessageEntity(sessionId = sessionId, role = MessageRole.ASSISTANT, content = clean)

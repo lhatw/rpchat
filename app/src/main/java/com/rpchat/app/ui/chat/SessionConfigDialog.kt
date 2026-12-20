@@ -210,7 +210,7 @@ fun SessionConfigDialog(
                     Switch(checked = stateEnabled, onCheckedChange = { stateEnabled = it })
                 }
                 Text(
-                    "开启后每轮要求模型在回复末尾附带 <state>JSON</state> 状态更新，解析后保存并以卡片展示在聊天页顶部；标签不会显示在消息里。",
+                    "开启后每轮要求模型在回复末尾附带 <state>JSON</state> 状态更新，解析后保存并以卡片展示在聊天页顶部；标签不会显示在消息里。若模型未按要求附带，会在后台用一次额外的轻量请求（优先记忆助手 API）从回复中提取状态。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if (stateEnabled) {
