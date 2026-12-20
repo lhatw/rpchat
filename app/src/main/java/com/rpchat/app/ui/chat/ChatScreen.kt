@@ -2,7 +2,11 @@ package com.rpchat.app.ui.chat
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.draw.paint
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
@@ -126,54 +130,77 @@ fun ChatScreen(
             // 状态栏交给 TopAppBar 的 windowInsets，底部交给输入区的 ime∪navigationBars
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
-            TopAppBar(
-                // 顶栏自身含状态栏高度并涂半透明底色，背景图从状态栏背后一直透出到顶栏
-                windowInsets = WindowInsets.statusBars,
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.35f),
-                    titleContentColor = MaterialTheme.colorScheme.onSurface,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
-                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                title = {
-                    Column {
-                        Text(if (multiSelectMode) "选择消息（${selectedIds.size}）" else (character?.name ?: "对话"))
+            // 紧凑顶栏：状态栏下方紧贴内容（无 TopAppBar 的 64dp 留白），半透明底可透出背景
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.35f))
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = 2.dp, end = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (multiSelectMode) {
+                        IconButton(
+                            onClick = { multiSelectMode = false; selectedIds = emptySet() },
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.Close, "取消多选", modifier = Modifier.size(20.dp))
+                        }
+                    } else {
+                        IconButton(onClick = onBack, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.ArrowBack, "返回", modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f).padding(start = 2.dp)) {
+                        Text(
+                            if (multiSelectMode) "选择消息（${selectedIds.size}）" else (character?.name ?: "对话"),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         if (developerMode && !multiSelectMode) {
                             Text("开发者模式", style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                },
-                navigationIcon = {
                     if (multiSelectMode) {
-                        IconButton(onClick = { multiSelectMode = false; selectedIds = emptySet() }) {
-                            Icon(Icons.Filled.Close, "取消多选")
-                        }
-                    } else {
-                        IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, "返回") }
-                    }
-                },
-                actions = {
-                    if (multiSelectMode) {
-                        TextButton(onClick = { selectedIds = messages.map { it.id }.toSet() }) { Text("全选") }
-                        IconButton(onClick = { confirmDeleteMessages = true }, enabled = selectedIds.isNotEmpty()) {
-                            Icon(Icons.Filled.Delete, "删除所选")
+                        TextButton(
+                            onClick = { selectedIds = messages.map { it.id }.toSet() },
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                            modifier = Modifier.height(34.dp)
+                        ) { Text("全选") }
+                        IconButton(
+                            onClick = { confirmDeleteMessages = true },
+                            enabled = selectedIds.isNotEmpty(),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Icon(Icons.Filled.Delete, "删除所选", modifier = Modifier.size(20.dp))
                         }
                     } else {
                         if (developerMode) {
-                            IconButton(onClick = { showDebug = true }) { Icon(Icons.Filled.BugReport, "查看 Prompt") }
+                            IconButton(onClick = { showDebug = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Filled.BugReport, "查看 Prompt", modifier = Modifier.size(20.dp))
+                            }
                         }
-                        IconButton(onClick = onOpenSkills) { Icon(Icons.Filled.AutoAwesome, "技能") }
+                        IconButton(onClick = onOpenSkills, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.AutoAwesome, "技能", modifier = Modifier.size(20.dp))
+                        }
                         IconButton(onClick = {
                             val cid = character?.id ?: 0L
                             if (cid > 0) onOpenMemory(cid, sessionId, character?.name ?: "角色")
-                        }) { Icon(Icons.Filled.Psychology, "记忆系统") }
-                        IconButton(onClick = { showSessionConfig = true }) { Icon(Icons.Filled.Tune, "本会话设置") }
-                        IconButton(onClick = { vm.regenerate() }, enabled = !generating) {
-                            Icon(Icons.Filled.Refresh, "重新生成")
+                        }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Psychology, "记忆系统", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { showSessionConfig = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Tune, "本会话设置", modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(onClick = { vm.regenerate() }, enabled = !generating, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Filled.Refresh, "重新生成", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
-            )
+            }
         }
     ) { padding ->
         val listState = rememberLazyListState()
@@ -423,37 +450,69 @@ fun ChatScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.Bottom
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedTextField(
-                    value = input,
-                    onValueChange = { input = it; commandSelected = -1 },
-                    modifier = Modifier.weight(1f).heightIn(min = 44.dp, max = 110.dp)
-                        .onFocusChanged { focus ->
-                            // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
-                            if (focus.isFocused) scope.launch {
-                                kotlinx.coroutines.delay(200)
-                                scrollToBottom()
+                    var inputFocused by remember { mutableStateOf(false) }
+                    // 紧凑输入框：自绘边框，文字几乎贴边（仅 2dp 纵向 / 6dp 横向内边距）
+                    BasicTextField(
+                        value = input,
+                        onValueChange = { input = it; commandSelected = -1 },
+                        modifier = Modifier.weight(1f).heightIn(max = 90.dp)
+                            .onFocusChanged { focus ->
+                                inputFocused = focus.isFocused
+                                // 点击输入框/键盘弹起时强制滚到底部，确保能看到最新文字
+                                if (focus.isFocused) scope.launch {
+                                    kotlinx.coroutines.delay(200)
+                                    scrollToBottom()
+                                }
+                            },
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            color = if (generating) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                            else MaterialTheme.colorScheme.onSurface
+                        ),
+                        maxLines = 5,
+                        enabled = !generating,
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        decorationBox = { inner ->
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 26.dp)
+                                    .border(
+                                        1.dp,
+                                        if (inputFocused) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                                        RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (input.isEmpty()) {
+                                    Text(
+                                        "输入消息…（输入 / 查看指令）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                inner()
                             }
-                        },
-                    placeholder = { Text("输入消息…（输入 / 查看指令）", style = MaterialTheme.typography.bodySmall) },
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    maxLines = 5,
-                    enabled = !generating
-                )
-                Spacer(Modifier.width(6.dp))
+                        }
+                    )
+                Spacer(Modifier.width(4.dp))
                 FilledTonalIconButton(
                     onClick = { showSummarize = true },
-                    modifier = Modifier.size(42.dp),
+                    modifier = Modifier.size(36.dp),
                     enabled = !generating
                 ) {
-                    Icon(Icons.Filled.BookmarkAdd, "记忆助手", modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.BookmarkAdd, "记忆助手", modifier = Modifier.size(18.dp))
                 }
-                Spacer(Modifier.width(6.dp))
+                Spacer(Modifier.width(4.dp))
                 if (generating) {
-                    FilledTonalIconButton(onClick = { vm.stop() }, modifier = Modifier.size(42.dp)) {
-                        Icon(Icons.Filled.Stop, "停止生成", modifier = Modifier.size(20.dp))
+                    FilledTonalIconButton(onClick = { vm.stop() }, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Filled.Stop, "停止生成", modifier = Modifier.size(18.dp))
                     }
                 } else {
                     FilledIconButton(
@@ -463,10 +522,10 @@ fun ChatScreen(
                                 input = ""
                             }
                         },
-                        modifier = Modifier.size(42.dp),
+                        modifier = Modifier.size(36.dp),
                         enabled = input.isNotBlank()
                     ) {
-                        Icon(Icons.Filled.Send, "发送", modifier = Modifier.size(20.dp))
+                        Icon(Icons.Filled.Send, "发送", modifier = Modifier.size(18.dp))
                     }
                 }
             }
