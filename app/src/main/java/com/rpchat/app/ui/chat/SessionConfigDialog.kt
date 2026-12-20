@@ -39,7 +39,8 @@ fun SessionConfigDialog(
     val profiles = configState.profiles
 
     var enabled by remember { mutableStateOf(session?.useSessionOverride ?: false) }
-    var profileId by remember { mutableStateOf(session?.overrideProfileId ?: configState.activeProfileId) }
+    // null 表示显式选择「全局默认」
+    var profileId by remember { mutableStateOf(session?.overrideProfileId) }
     var model by remember { mutableStateOf(session?.overrideModel ?: "") }
     var temperature by remember { mutableStateOf(session?.temperature?.toString() ?: "") }
     var topP by remember { mutableStateOf(session?.topP?.toString() ?: "") }
@@ -71,7 +72,27 @@ fun SessionConfigDialog(
         )
     }
 
-    val selectedProfileName = profiles.firstOrNull { it.id == profileId }?.name ?: "全局默认"
+    val selectedProfileName = profiles.firstOrNull { it.id == profileId }?.name
+        ?: configState.activeProfile?.let { "全局默认（${it.name}）" } ?: "全局默认"
+
+    // 留空时真正生效的全局父级参数：酒馆预设（会话>角色>全局）优先，其次配置页当前配置。
+    // 这样界面显示的「全局默认」和请求实际发送的值一致，避免与外部配置看起来冲突。
+    val preset by produceState<com.rpchat.app.data.model.Preset?>(
+        initialValue = null,
+        session?.characterId,
+        session?.id,
+        configState.profiles.size,
+        configState.activeProfileId
+    ) {
+        value = if (session != null) {
+            runCatching { container.presetRepo.resolve(session.characterId, session.id) }.getOrNull()
+        } else null
+    }
+    val baseProfile = profiles.firstOrNull { it.id == profileId } ?: configState.activeProfile
+    val fallbackTemp = preset?.temperature ?: baseProfile?.temperature ?: 0.8f
+    val fallbackTopP = preset?.topP ?: baseProfile?.topP ?: 0.9f
+    val fallbackMaxTokens = preset?.maxTokens ?: baseProfile?.maxTokens ?: 2048
+    val fallbackContext = baseProfile?.contextMessages ?: 40
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -87,7 +108,7 @@ fun SessionConfigDialog(
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
                 }
                 Text(
-                    "关闭时本会话沿用「配置」页的全局默认模型与参数。",
+                    "关闭时本会话沿用「配置」页的全局默认模型与参数；修改下方任意模型/推理参数会自动开启会话级覆盖。",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
@@ -104,28 +125,32 @@ fun SessionConfigDialog(
                     ExposedDropdownMenu(expanded = profileExpanded, onDismissRequest = { profileExpanded = false }) {
                         DropdownMenuItem(
                             text = { Text("全局默认") },
-                            onClick = { profileId = null; profileExpanded = false }
+                            onClick = { profileId = null; enabled = true; profileExpanded = false }
                         )
                         profiles.forEach { p ->
                             DropdownMenuItem(
                                 text = { Text("${p.name}（${p.model}）") },
-                                onClick = { profileId = p.id; model = ""; profileExpanded = false }
+                                onClick = { profileId = p.id; model = ""; enabled = true; profileExpanded = false }
                             )
                         }
                     }
                 }
                 OutlinedTextField(
-                    value = model, onValueChange = { model = it },
+                    value = model, onValueChange = { model = it; if (it.isNotBlank()) enabled = true },
                     label = { Text("模型名（留空用配置的模型）") }, singleLine = true, modifier = Modifier.fillMaxWidth()
                 )
-                com.rpchat.app.ui.components.SliderField("temperature（留空用全局）", temperature, (temperature.toFloatOrNull() ?: 0.8f), 0f..2f, 40,
-                    { temperature = it.toString() }, { temperature = it })
-                com.rpchat.app.ui.components.SliderField("top_p（留空用全局）", topP, (topP.toFloatOrNull() ?: 0.9f), 0f..1f, 40,
-                    { topP = it.toString() }, { topP = it })
-                com.rpchat.app.ui.components.SliderField("max_tokens（留空用全局）", maxTokens, (maxTokens.toIntOrNull() ?: 2048).toFloat(), 128f..32768f, 40,
-                    { maxTokens = it.toInt().toString() }, { maxTokens = it })
-                com.rpchat.app.ui.components.SliderField("上下文条数（留空用全局）", context, (context.toIntOrNull() ?: 40).toFloat(), 4f..200f, 49,
-                    { context = it.toInt().toString() }, { context = it })
+                com.rpchat.app.ui.components.SliderField("temperature（留空跟随全局 $fallbackTemp）", temperature, (temperature.toFloatOrNull() ?: fallbackTemp), 0f..2f, 40,
+                    { temperature = it.toString(); enabled = true }, { temperature = it; if (it.isNotBlank()) enabled = true })
+                com.rpchat.app.ui.components.SliderField("top_p（留空跟随全局 $fallbackTopP）", topP, (topP.toFloatOrNull() ?: fallbackTopP), 0f..1f, 40,
+                    { topP = it.toString(); enabled = true }, { topP = it; if (it.isNotBlank()) enabled = true })
+                com.rpchat.app.ui.components.SliderField("max_tokens（留空跟随全局 $fallbackMaxTokens）", maxTokens, (maxTokens.toIntOrNull() ?: fallbackMaxTokens).toFloat(), 128f..32768f, 40,
+                    { maxTokens = it.toInt().toString(); enabled = true }, { maxTokens = it; if (it.isNotBlank()) enabled = true })
+                com.rpchat.app.ui.components.SliderField("上下文条数（留空跟随全局 $fallbackContext）", context, (context.toIntOrNull() ?: fallbackContext).toFloat(), 4f..200f, 49,
+                    { context = it.toInt().toString(); enabled = true }, { context = it; if (it.isNotBlank()) enabled = true })
+                Text(
+                    "留空时依次跟随：酒馆预设（会话>角色>全局，若有）→ 配置页当前配置；手动填写后立即生效。",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
                 HorizontalDivider()
                 Text("记忆", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
@@ -217,8 +242,6 @@ fun SessionConfigDialog(
 
                 HorizontalDivider()
                 Text("各功能 API 配置", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-                Text("对话", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                ProfileDropdown("对话 API（覆盖全局）", profiles, profileId) { profileId = it }
                 ProfileDropdown("记忆助手 API", profiles, memoryProfileId) { memoryProfileId = it }
                 ProfileDropdown("向量检索 API", profiles, embeddingProfileId) { embeddingProfileId = it }
                 ProfileDropdown("TTS API", profiles, ttsProfileId) { ttsProfileId = it }

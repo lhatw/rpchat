@@ -10,12 +10,24 @@ import com.google.gson.JsonParser
  * - 开启后提示模型在每轮回复末尾输出 `<state>{...}</state>`；
  * - 解析该 JSON，剥离标签（不展示给用户、不存入消息正文），合并进会话当前状态并持久化；
  * - 面板以字段卡片形式展示，0-100 的数值字段额外显示进度条（如好感度）。
+ *
+ * 解析尽量宽松：支持大小写标签、代码块包裹、多余文字/换行、单引号、尾逗号、未加引号的键名，
+ * 以及无标签但回复末尾附带了含状态字段的 JSON 对象；解析失败时不会误伤正文。
  */
 object CharacterState {
     val DEFAULT_FIELDS = listOf("时间", "地点", "好感度", "心情")
     private val gson = Gson()
+
     // 注意：Android ICU 正则要求花括号成对转义，未转义的 `}` 会在首次加载时抛 PatternSyntaxException
-    private val blockRegex = Regex("""<state>\s*(\{.*?\})\s*</state>""", RegexOption.DOT_MATCHES_ALL)
+    private val blockRegex = Regex(
+        """<state>\s*(.*?)\s*</state>""",
+        setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
+    )
+    private val openTagRegex = Regex("""<state>""", RegexOption.IGNORE_CASE)
+    private val fenceRegex = Regex("""```(?:json|state)?\s*([\s\S]*?)```""", RegexOption.IGNORE_CASE)
+    private val jsonObjectRegex = Regex("""\{[^{}]*\}""")
+    private val trailingCommaRegex = Regex(""",(\s*[}\]])""")
+    private val bareKeyRegex = Regex("""([{,]\s*)([A-Za-z_\u4e00-\u9fa5][\w\u4e00-\u9fa5]*)(\s*:)""")
 
     data class Item(val text: String, val number: Float? = null)
 
@@ -33,57 +45,118 @@ object CharacterState {
     fun encodeFields(fields: List<String>): String =
         gson.toJson(fields.map { it.trim() }.filter { it.isNotEmpty() }.distinct())
 
+    /** 把文本解析为 JSON 对象，宽松处理代码围栏、单引号、尾逗号、未加引号键名、中文引号 */
+    private fun parseJsonObjectLoose(text: String): JsonObject? {
+        var t = text.trim()
+        if (t.isEmpty()) return null
+        // 去掉首尾代码围栏行
+        t = t.removePrefix("```json").removePrefix("```JSON").removePrefix("```")
+            .removeSuffix("```").trim()
+        var body = t
+        if (!body.startsWith("{")) {
+            val first = body.indexOf('{')
+            val last = body.lastIndexOf('}')
+            if (first < 0 || last <= first) return null
+            body = body.substring(first, last + 1)
+        }
+        fun tryParse(s: String): JsonObject? = runCatching {
+            val el = JsonParser.parseString(s)
+            if (el.isJsonObject) el.asJsonObject else null
+        }.getOrNull()
+
+        tryParse(body)?.let { return it }
+        // 宽松修复：中文引号/单引号 -> 双引号，去尾逗号，给裸键名补引号
+        var fixed = body
+            .replace('“', '"').replace('”', '"')
+            .replace('\'', '"')
+        fixed = trailingCommaRegex.replace(fixed, "$1")
+        fixed = bareKeyRegex.replace(fixed) { m ->
+            "${m.groupValues[1]}\"${m.groupValues[2]}\"${m.groupValues[3]}"
+        }
+        tryParse(fixed)?.let { return it }
+        tryParse(fixed.replace(Regex(""",(\s*[}\]])"""), "$1"))?.let { return it }
+        return null
+    }
+
+    private fun hasAnyField(obj: JsonObject, fieldList: List<String>): Boolean =
+        obj.keySet().any { it in fieldList }
+
     /**
      * 从模型原始回复中提取状态块。
-     * @return Pair(去掉状态块后的正文, 状态更新对象)；未找到合法 JSON 块时更新对象为 null。
+     * @return Pair(去掉状态块后的正文, 状态更新对象)；未找到合法 JSON 时更新对象为 null。
      *         若仅存在被截断的未闭合 `<state>` 片段（如中途停止生成），也会从正文尾部截掉。
      */
-    fun parseBlock(raw: String): Pair<String, JsonObject?> {
+    fun parseBlock(raw: String, fieldList: List<String> = DEFAULT_FIELDS): Pair<String, JsonObject?> {
         val matches = blockRegex.findAll(raw).toList()
-        if (matches.isEmpty()) {
-            val open = raw.lastIndexOf("<state>")
-            if (open >= 0) {
-                val tail = raw.substring(open)
-                // 只有标签后像 JSON 或明显是刚输出的空标签时才截断，避免误伤正文中正常提到的 <state>
-                if (tail.length <= 7 || tail.contains("\"") || tail.contains("{")) {
-                    return raw.substring(0, open).trimEnd() to null
+        if (matches.isNotEmpty()) {
+            // 取最后一个能解析为 JSON 的状态块
+            var chosen: JsonObject? = null
+            for (m in matches.asReversed()) {
+                val obj = parseJsonObjectLoose(m.groupValues[1])
+                if (obj != null) {
+                    chosen = obj
+                    break
                 }
             }
-            return raw to null
+            var clean = raw
+            matches.asReversed().forEach { m -> clean = clean.removeRange(m.range) }
+            // 若标签内不是 JSON（例如模型写成了纯文本），仍然把状态块从正文移除，避免露出标签
+            return clean.trim() to chosen
         }
-        // 取最后一个合法 JSON 块作为状态更新
-        var lastObj: JsonObject? = null
-        for (m in matches.asReversed()) {
-            val parsed = runCatching { JsonParser.parseString(m.groupValues[1]).asJsonObject }.getOrNull()
-            if (parsed != null) {
-                lastObj = parsed
-                break
+
+        // 没有闭合的 <state> 标签：尝试解析其中已输出的 JSON，或从正文尾部截掉
+        val open = openTagRegex.findAll(raw).lastOrNull()
+        if (open != null) {
+            val tail = raw.substring(open.range.first + open.value.length)
+            val body = raw.substring(0, open.range.first)
+            val parsed = parseJsonObjectLoose(tail)
+            if (parsed != null) return body.trim().removeTrailingFence() to parsed
+            if (tail.length <= 7 || tail.contains("\"") || tail.contains("{") || tail.contains("：") || tail.contains(":")) {
+                return body.trim().removeTrailingFence() to null
             }
         }
-        if (lastObj == null) return raw to null
-        var clean = raw
-        matches.reversed().forEach { m -> clean = clean.removeRange(m.range) }
-        val open = clean.lastIndexOf("<state>")
-        if (open >= 0) clean = clean.substring(0, open)
-        // 容错：模型若用代码块包裹状态块，移除残留的 ``` 围栏行
-        clean = clean.lineSequence()
+
+        // 兜底：无标签，但回复末尾带代码块/JSON（含声明的状态字段），如模型忘了写 <state> 标签
+        val tailStart = (raw.length - 400).coerceAtLeast(0)
+        fenceRegex.findAll(raw).toList().asReversed().forEach { fm ->
+            if (fm.range.first >= tailStart) {
+                val inner = parseJsonObjectLoose(fm.groupValues[1])
+                if (inner != null && hasAnyField(inner, fieldList)) {
+                    return raw.removeRange(fm.range).trimEnd() to inner
+                }
+            }
+        }
+        jsonObjectRegex.findAll(raw).toList().asReversed().forEach { jm ->
+            if (jm.range.first >= tailStart) {
+                val obj = parseJsonObjectLoose(jm.value)
+                if (obj != null && hasAnyField(obj, fieldList)) {
+                    return raw.removeRange(jm.range).trimEnd().removeTrailingFence() to obj
+                }
+            }
+        }
+        return raw to null
+    }
+
+    private fun String.removeTrailingFence(): String =
+        this.lineSequence()
             .filterNot { line ->
                 val t = line.trim()
-                t == "```" || t == "```json" || t == "```state"
+                t == "```" || t == "```json" || t == "```JSON" || t == "```state"
             }
             .joinToString("\n")
-        return clean.trim() to lastObj
-    }
+            .trimEnd()
 
     /** 流式展示用：隐藏已经输出或正在输出的状态块，避免状态 JSON 出现在气泡中间 */
     fun stripForDisplay(raw: String): String {
-        var out = raw
-        while (true) {
-            val m = blockRegex.find(out) ?: break
-            out = out.removeRange(m.range)
+        var out = blockRegex.replace(raw, "")
+        val open = openTagRegex.find(out)
+        if (open != null) out = out.substring(0, open.range.first)
+        // 隐藏末尾未闭合的 ``` 围栏（模型常把 JSON 放代码块里）
+        val lastFence = out.lastIndexOf("```")
+        if (lastFence >= 0) {
+            val tail = out.substring(lastFence)
+            if (!tail.contains("\n```") && tail.length < 600) out = out.substring(0, lastFence)
         }
-        val open = out.lastIndexOf("<state>")
-        if (open >= 0) out = out.substring(0, open)
         return out.trimEnd()
     }
 
@@ -126,13 +199,17 @@ object CharacterState {
         return Item(el.toString())
     }
 
-    /** 注入 system prompt 的状态面板说明 */
+    /** 注入 system prompt 的状态面板说明（放在 system prompt 最后，强化格式与必填要求） */
     fun buildPrompt(fieldList: List<String>, stateJson: String): String = buildString {
         val current = stateJson.takeIf { it.isNotBlank() } ?: "{}"
+        val example = fieldList.joinToString(",") { name ->
+            val value = if (name.contains("好感") || name.contains("度") || name.contains("值")) "60" else "\"当前${name}\""
+            "\"$name\":$value"
+        }
         appendLine("当前状态：$current")
-        appendLine("状态字段：${fieldList.joinToString("、")}。其中数值字段（如好感度）用 0-100 的数字表示，其余用简短文字。")
-        appendLine("请根据本轮剧情更新角色状态，并在回复的最后单独输出一行状态块（不要在正文中提及、不要用代码块包裹）：")
-        appendLine("<state>{${fieldList.joinToString(",") { "\"$it\":\"内容\"" }}}</state>")
-        appendLine("只输出发生变化或需要更新的字段即可；数值字段不加引号；状态块不会展示给用户，正文里不要重复它的内容。")
+        appendLine("状态字段：${fieldList.joinToString("、")}。数值字段（如好感度）用 0-100 的数字表示，其余用简短文字。")
+        appendLine("【必须遵守】每次回复结束时，都必须在正文最后另起一行输出状态块，格式严格为：")
+        appendLine("<state>{$example}</state>")
+        appendLine("要求：1) 每轮都必须输出，即使状态没有变化也要输出当前状态；2) 只输出需要更新或变化的字段即可；3) 数值字段直接写数字不要加引号；4) 标签内必须是合法 JSON；5) 不要用代码块包裹；6) 状态块不会展示给用户，正文中不要重复或提及它。")
     }
 }

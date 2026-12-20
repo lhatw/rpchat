@@ -66,14 +66,15 @@ class PromptBuilder {
         if (sessionNote.isNotBlank()) {
             parts += "【会话备注】\n" + sessionNote
         }
-        if (statePrompt.isNotBlank()) {
-            parts += "【角色状态面板】\n" + statePrompt
-        }
         if (character.exampleDialogue.isNotBlank()) {
             parts += "【示例对白】\n" + replace(character.exampleDialogue, variables)
         }
         if (character.customSuffix.isNotBlank()) {
             parts += replace(character.customSuffix, variables)
+        }
+        // 角色状态面板说明放在 system prompt 最后：离模型输出最近，遵守率最高
+        if (statePrompt.isNotBlank()) {
+            parts += "【角色状态面板（必须遵守）】\n" + statePrompt
         }
         return parts.joinToString("\n\n").trim()
     }

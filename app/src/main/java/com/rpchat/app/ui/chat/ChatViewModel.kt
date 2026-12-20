@@ -433,9 +433,9 @@ class ChatViewModel(
     private suspend fun applyStateUpdate(raw: String): String {
         val s = db.sessionDao().getById(sessionId) ?: return raw
         if (!s.stateEnabled) return raw
-        val (clean, updates) = CharacterState.parseBlock(raw)
+        val fields = CharacterState.fields(s.stateSchema)
+        val (clean, updates) = CharacterState.parseBlock(raw, fields)
         if (updates != null) {
-            val fields = CharacterState.fields(s.stateSchema)
             val merged = CharacterState.merge(s.stateJson, updates, fields)
             if (merged != s.stateJson) db.sessionDao().setStateJson(sessionId, merged)
         }
