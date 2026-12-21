@@ -2,7 +2,7 @@
 
 纯本地、纯 BYOK、提示词模板驱动的 Android 角色扮演聊天 App（应用名：千桃）。仅本机测试使用。
 
-当前版本：**v0.16.0（versionCode 29）**。GitHub Releases 提供已签名安装包 `QianTao-v0.16.0.apk`（本地构建产物文件名为 `千桃-v0.16.0.apk`）。版本号按语义化原则迭代：功能迭代升次版本（0.x.0）并递增 versionCode，修复补丁升修订号（0.x.y），破坏性变更升主版本。
+当前版本：**v0.16.1（versionCode 30）**。GitHub Releases 提供已签名安装包 `QianTao-v0.16.1.apk`（本地构建产物文件名为 `千桃-v0.16.1.apk`）。版本号按语义化原则迭代：功能迭代升次版本（0.x.0）并递增 versionCode，修复补丁升修订号（0.x.y），破坏性变更升主版本。
 
 ## 功能
 
@@ -93,3 +93,8 @@ adb exec-out run-as com.rpchat.app cat files/crash.log
 - 已启用 `usesCleartextTraffic`，允许连接本机/局域网 HTTP 服务（如 LM Studio）
 - 数据库已升级到 v9，含 v1→…→v9 迁移链（旧数据不丢）
 - API Key 混淆存储；若从早期版本升级后 Key 显示异常/请求 401，进入编辑页重新粘贴一次正确 Key 保存即可（旧数据为历史二次编码污染，无法自动还原）
+
+## 更新日志
+
+### v0.16.1
+- 修复：未配置 API 时在聊天页发送消息，错误提示条（Snackbar）被 NavHost 的最小约束拉伸成整屏 Surface，盖住整个聊天页；现将提示条放进页面根 Box 并对齐到输入区上方（随键盘/导航栏上移，可点「知道了」关闭）

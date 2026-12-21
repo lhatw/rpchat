@@ -1,4 +1,4 @@
-import com.android.build.api.variant.impl.VariantOutputImpl
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -7,7 +7,7 @@ plugins {
     id("com.google.devtools.ksp")
 }
 
-val appVersionName = "0.16.0"
+val appVersionName = "0.16.1"
 
 android {
     namespace = "com.rpchat.app"
@@ -17,17 +17,20 @@ android {
         applicationId = "com.rpchat.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
+        versionCode = 30
         versionName = appVersionName
-        vectorDrawables { useSupportLibrary = true }
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
         create("release") {
+            val props = Properties()
+            val f = rootProject.file("keystore/keystore.properties")
+            if (f.exists()) props.load(f.inputStream())
             storeFile = rootProject.file("keystore/qiantao-release.jks")
-            storePassword = "qiantao2026"
-            keyAlias = "qiantao"
-            keyPassword = "qiantao2026"
+            storePassword = props.getProperty("storePassword") ?: System.getenv("QIANTAO_STORE_PASSWORD")
+            keyAlias = props.getProperty("keyAlias") ?: System.getenv("QIANTAO_KEY_ALIAS") ?: "qiantao"
+            keyPassword = props.getProperty("keyPassword") ?: System.getenv("QIANTAO_KEY_PASSWORD")
         }
     }
 
@@ -47,9 +50,12 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     packaging {
-        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        resources {
+            excludes += "/META-INF/{ALIF2.0,AL2.0,AL2.1}"
+        }
     }
     lint {
         checkReleaseBuilds = false
@@ -57,43 +63,32 @@ android {
     }
 }
 
-dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2024.12.01")
-    implementation(composeBom)
-    androidTestImplementation(composeBom)
-
-    implementation("androidx.core:core-ktx:1.13.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.activity:activity-compose:1.9.3")
-    implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.ui:ui-tooling-preview")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-extended")
-    debugImplementation("androidx.compose.ui:ui-tooling")
-
-    implementation("androidx.navigation:navigation-compose:2.8.5")
-    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
-
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
-
-    implementation("androidx.datastore:datastore-preferences:1.1.1")
-
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
-    implementation("com.google.code.gson:gson:2.11.0")
-
-    testImplementation("junit:junit:4.13.2")
-}
-
-// 安装包输出命名：千桃 + 版本号（release 为 千桃-v0.15.0.apk）
 androidComponents {
     onVariants { variant ->
         variant.outputs.forEach { output ->
             val suffix = if (variant.buildType == "release") "" else "-${variant.buildType}"
-            (output as? VariantOutputImpl)?.outputFileName?.set("千桃-v$appVersionName$suffix.apk")
+            (output as? com.android.build.api.variant.impl.VariantOutputImpl)?.outputFileName?.set("千桃-v$appVersionName$suffix.apk")
         }
     }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.navigation:navigation-compose:2.8.5")
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    debugImplementation("androidx.compose.ui:ui-tooling")
 }
