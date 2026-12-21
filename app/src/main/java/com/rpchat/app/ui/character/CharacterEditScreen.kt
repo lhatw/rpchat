@@ -303,7 +303,7 @@ fun CharacterEditScreen(
                         value = description, onValueChange = { description = it },
                         label = "角色描述（人设主体）",
                         placeholder = "你是……{{char}} 是……",
-                        minHeight = 112.dp, maxLines = 8,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
@@ -311,7 +311,7 @@ fun CharacterEditScreen(
                         value = opening, onValueChange = { opening = it },
                         label = "开场白（首次消息）",
                         placeholder = "{{char}}：你好，我是……",
-                        minHeight = 96.dp, maxLines = 6,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -322,7 +322,7 @@ fun CharacterEditScreen(
                         value = memoryDoc, onValueChange = { memoryDoc = it },
                         label = "记忆文档（长期设定）",
                         placeholder = "世界观、人物关系、已发生的关键事件……",
-                        minHeight = 104.dp, maxLines = 8,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
@@ -330,7 +330,7 @@ fun CharacterEditScreen(
                         value = example, onValueChange = { example = it },
                         label = "示例对白（few-shot 风格锚定）",
                         placeholder = "{{user}}：你好\n{{char}}：……",
-                        minHeight = 104.dp, maxLines = 8,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -348,7 +348,7 @@ fun CharacterEditScreen(
                         value = prefix, onValueChange = { prefix = it },
                         label = "自定义前缀（高级）",
                         placeholder = "追加在 system prompt 开头",
-                        minHeight = 84.dp, maxLines = 5,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
@@ -356,7 +356,7 @@ fun CharacterEditScreen(
                         value = suffix, onValueChange = { suffix = it },
                         label = "自定义后缀（高级）",
                         placeholder = "追加在 system prompt 结尾",
-                        minHeight = 84.dp, maxLines = 5,
+                        maxLines = Int.MAX_VALUE, showCount = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

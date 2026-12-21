@@ -390,6 +390,8 @@ fun PeachTextField(
     minHeight: Dp = 0.dp,
     enabled: Boolean = true,
     readOnly: Boolean = false,
+    /** 是否在输入框左下角显示一行半透明字数统计（支持多行输入时使用） */
+    showCount: Boolean = false,
     visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     leadingIcon: ImageVector? = null,
@@ -443,6 +445,17 @@ fun PeachTextField(
         keyboardOptions = keyboardOptions,
         leadingIcon = leadingIcon?.let { { Icon(it, null, Modifier.size(18.dp)) } },
         trailingIcon = trailingIcon,
+        supportingText = if (showCount) {
+            {
+                Text(
+                    "${value.length} 字",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = c.inkFaint.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Start
+                )
+            }
+        } else null,
         shape = RoundedCornerShape(16.dp),
         colors = colors
     )

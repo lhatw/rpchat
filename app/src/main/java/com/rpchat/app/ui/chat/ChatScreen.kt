@@ -297,13 +297,15 @@ fun ChatScreen(
             }
             if (breakdown.budget > 0) {
                 val pct = breakdown.usagePercent
+                // 预算来源：会话单独设置（>0）优先，否则跟随设置页的全局预算
+                val budgetSource = if ((session?.tokenBudget ?: 0) > 0) "会话预算" else "全局预算"
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 2.dp)) {
                     Row(
                         Modifier.fillMaxWidth().clickable { contextExpanded = !contextExpanded },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            "上下文 ${breakdown.totalTokens}/${breakdown.budget} tokens（$pct%）",
+                            "上下文 ${breakdown.totalTokens}/${breakdown.budget} tokens（$pct%）· $budgetSource",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (pct > 90) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.weight(1f)

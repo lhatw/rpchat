@@ -27,6 +27,7 @@ import com.rpchat.app.ui.components.*
 import com.rpchat.app.ui.config.ConfigViewModel
 import com.rpchat.app.ui.preset.PresetManager
 import com.rpchat.app.ui.theme.LocalAesthetic
+import kotlinx.coroutines.flow.first
 
 /** 会话右上角独立设置：模型 / 推理参数 / 会话记忆文档 / RAG / 会话备注 / 角色状态面板 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -105,6 +106,17 @@ fun SessionConfigDialog(
     val fallbackMaxTokens = preset?.maxTokens ?: baseProfile?.maxTokens ?: 2048
     val fallbackContext = baseProfile?.contextMessages ?: 40
 
+    // 全局默认 token 预算：预算留空/填 0 时显示真实生效值；并支持 20k / 2w 这类简写
+    val globalBudget by produceState(8000, session?.id) {
+        value = runCatching { container.settingsRepo.settings.first().tokenBudget }.getOrDefault(8000)
+    }
+    val parsedBudget: Int? = parseTokenBudget(tokenBudget)
+    val budgetInvalid = parsedBudget == null
+    val effectiveBudget = ((parsedBudget ?: 0).takeIf { it > 0 } ?: globalBudget).coerceAtLeast(1024)
+    val effectiveMaxTokens = maxTokens.toIntOrNull() ?: fallbackMaxTokens
+    // 回复预留 = max_tokens 的一半；若已达到/超过上下文预算，可用上下文会被压到极小
+    val reserveOverBudget = effectiveMaxTokens / 2 >= effectiveBudget
+
     val c = LocalAesthetic.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val strategyLabels = listOf("仅截断（保留最近N条）", "分层摘要（推荐长对话）")
@@ -113,12 +125,14 @@ fun SessionConfigDialog(
     var modeExpanded by remember { mutableStateOf(false) }
 
     fun save() {
+        // 预算格式非法时不保存，避免静默变成 0 而回退到全局 8000
+        if (budgetInvalid) return
         onSave(
             enabled, profileId, model.ifBlank { null },
             temperature.toFloatOrNull(), topP.toFloatOrNull(),
             maxTokens.toIntOrNull(), context.toIntOrNull(),
             memoryDoc, ragEnabled, ragTopK.toIntOrNull() ?: 3,
-            contextStrategy, tokenBudget.toIntOrNull() ?: 0, toolsEnabled,
+            contextStrategy, parsedBudget ?: 0, toolsEnabled,
             title, note
         )
         onFunctionProfiles(memoryProfileId, embeddingProfileId, ttsProfileId, imageProfileId, retrievalMode)
@@ -242,13 +256,14 @@ fun SessionConfigDialog(
                             { temperature = it.toString(); enabled = true }, { temperature = it; if (it.isNotBlank()) enabled = true })
                         SliderField("top_p（留空跟随全局 $fallbackTopP）", topP, (topP.toFloatOrNull() ?: fallbackTopP), 0f..1f, 40,
                             { topP = it.toString(); enabled = true }, { topP = it; if (it.isNotBlank()) enabled = true })
-                        SliderField("max_tokens（留空跟随全局 $fallbackMaxTokens）", maxTokens, (maxTokens.toIntOrNull() ?: fallbackMaxTokens).toFloat(), 128f..32768f, 40,
+                        SliderField("max_tokens·单次回复上限（留空跟随全局 $fallbackMaxTokens）", maxTokens, (maxTokens.toIntOrNull() ?: fallbackMaxTokens).toFloat(), 128f..32768f, 40,
                             { maxTokens = it.toInt().toString(); enabled = true }, { maxTokens = it; if (it.isNotBlank()) enabled = true })
-                        SliderField("上下文条数（留空跟随全局 $fallbackContext）", context, (context.toIntOrNull() ?: fallbackContext).toFloat(), 4f..200f, 49,
+                        SliderField("上下文条数·历史消息条数（留空跟随全局 $fallbackContext）", context, (context.toIntOrNull() ?: fallbackContext).toFloat(), 4f..200f, 49,
                             { context = it.toInt().toString(); enabled = true }, { context = it; if (it.isNotBlank()) enabled = true })
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "留空时依次跟随：酒馆预设（会话>角色>全局，若有）→ 配置页当前配置；手动填写后立即生效。",
+                            "留空时依次跟随：酒馆预设（会话>角色>全局）→ 配置页当前配置；手动填写后立即生效。\n" +
+                                "注意：max_tokens 只是单次回复长度上限，不决定上下文大小；上下文大小由下方「上下文处理 → 上下文 Token 预算」控制。",
                             style = MaterialTheme.typography.bodySmall,
                             color = c.inkFaint, lineHeight = 18.sp
                         )
@@ -353,8 +368,21 @@ fun SessionConfigDialog(
                         Spacer(Modifier.height(10.dp))
                         PeachTextField(
                             value = tokenBudget, onValueChange = { tokenBudget = it },
-                            label = "Token 预算（0=用全局默认）", singleLine = true,
+                            label = "上下文 Token 预算（0 或留空=全局默认 $globalBudget）",
+                            placeholder = "例如 20000 或 20k",
+                            singleLine = true,
                             modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            when {
+                                budgetInvalid -> "格式无法识别：请填数字（如 20000），或带单位简写（如 20k、2w、2万）。当前不会保存。"
+                                reserveOverBudget -> "当前生效预算 $effectiveBudget tokens，但 max_tokens=$effectiveMaxTokens 会预留 ${effectiveMaxTokens / 2} tokens 给回复，可用上下文只剩 ${(effectiveBudget - effectiveMaxTokens / 2).coerceAtLeast(512)} tokens。建议降低 max_tokens 或提高预算。"
+                                else -> "当前生效预算 $effectiveBudget tokens（聊天页顶部「上下文 已用/预算」的分母）；回复预留 ${effectiveMaxTokens / 2} tokens。可填 20000 或 20k。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (budgetInvalid || reserveOverBudget) c.error else c.inkFaint,
+                            lineHeight = 18.sp
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
@@ -546,4 +574,24 @@ private fun ProfileDropdown(
             }
         }
     }
+}
+
+/**
+ * 解析上下文 Token 预算输入：
+ * 支持 20000 / 20,000 / 20k / 20K / 2w / 2万；留空或 0 表示跟随全局默认；无法识别返回 null。
+ */
+private fun parseTokenBudget(raw: String): Int? {
+    val t = raw.trim().lowercase().replace(",", "").replace("_", "").replace(" ", "")
+    if (t.isEmpty()) return 0
+    val mult = when {
+        t.endsWith("k") || t.endsWith("千") -> 1000L
+        t.endsWith("w") || t.endsWith("万") -> 10000L
+        else -> 1L
+    }
+    val numStr = if (mult == 1L) t else t.dropLast(1)
+    val num = numStr.toDoubleOrNull() ?: return null
+    if (num < 0) return null
+    val v = (num * mult).toLong()
+    if (v > 10_000_000L) return null
+    return v.toInt()
 }

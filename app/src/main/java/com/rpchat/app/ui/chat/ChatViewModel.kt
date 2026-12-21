@@ -414,7 +414,8 @@ class ChatViewModel(
             summaries = summaries,
             strategy = strategy,
             budget = budget,
-            reserveForReply = profile.maxTokens / 2,
+            // 回复预留最多占预算的一半，避免 max_tokens 过大时把可用上下文压到 512
+            reserveForReply = (profile.maxTokens / 2).coerceAtMost(budget / 2),
             recentRounds = (profile.contextMessages / 2).coerceAtLeast(1),
             memoryText = memoryTokensText
         )
